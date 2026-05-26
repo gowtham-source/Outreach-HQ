@@ -1,0 +1,75 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ───────────────────────────────────────────────────────────────────
+   Editorial cream theme — borrowed from outreach_analytics_dashboard.
+   No dark mode. No glass morphism. Magazine-quality typography.
+─────────────────────────────────────────────────────────────────── */
+
+:root {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+               "Helvetica Neue", Arial, sans-serif;
+}
+
+html, body {
+  font-family: var(--font-sans);
+  background: #FAF8F4;
+  color: #3D2E1E;
+  font-feature-settings: "ss01", "cv11";
+  -webkit-font-smoothing: antialiased;
+}
+
+* { box-sizing: border-box; }
+
+/* Hairlines — 0.5px when supported, 1px otherwise */
+@supports (border-width: 0.5px) {
+  .hairline       { border-width: 0.5px; }
+  .hairline-b     { border-bottom-width: 0.5px; }
+  .hairline-t     { border-top-width: 0.5px; }
+  .hairline-r     { border-right-width: 0.5px; }
+  .hairline-l     { border-left-width: 0.5px; }
+}
+
+/* Subtle scrollbars */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: #E0D5C5; border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: #C4B59E; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* Pill base class (used by app/components) */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* Card */
+.card {
+  background: #fff;
+  border: 0.5px solid #E0D5C5;
+  border-radius: 12px;
+  padding: 16px;
+}
+
+/* Card title row */
+.card-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: #3D2E1E;
+  margin-bottom: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.card-sub {
+  font-size: 11px;
+  color: #9A856E;
+  font-weight: 400;
+}

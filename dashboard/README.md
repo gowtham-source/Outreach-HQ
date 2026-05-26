@@ -1,81 +1,102 @@
 # Project-Job dashboard
 
-Pure static frontend (HTML + Tailwind CDN + Alpine.js + Chart.js + Supabase JS).
-Reads directly from Postgres — no custom backend API. The Python service
-writes to the DB; the dashboard reads.
+Next.js 14 (App Router) · TypeScript · Tailwind · Supabase JS · Chart.js · Tabler Icons.
 
-## One-time setup
+**Architecture:** the dashboard is its own self-contained Next app. It reads
+directly from Postgres via `@supabase/supabase-js` — there's no custom
+backend API in the middle. The Python service writes; the dashboard reads.
 
-1. Edit `dashboard/config.js`:
-   - Put your Supabase project URL and **anon key** there.
-   - Get them at: https://supabase.com/dashboard/project/<your-project>/settings/api
+The single exception is `app/api/resumes/[id]/route.ts`, which serves the
+locally-generated resume PDFs to the browser. That's a Next API route
+that reads the file off disk (or `pdf_bytes` as fallback) and pipes it back
+as `application/pdf`.
 
-2. Enable Row Level Security and grant read access to the anon role on
-   the `jb_*` tables — at minimum:
-   - `jb_scraped_jobs`
-   - `jb_generated_resumes`
-   - `jb_outreach_emails`
-   - `jb_linkedin_notes`
-   - `jb_token_usage`
-   - `v_jb_dashboard_stats`
-   - `v_jb_token_costs_daily`
-
-   Quick policy template (run in Supabase SQL editor):
-
-   ```sql
-   ALTER TABLE jb_scraped_jobs ENABLE ROW LEVEL SECURITY;
-   CREATE POLICY "read_all" ON jb_scraped_jobs FOR SELECT TO anon USING (true);
-
-   -- The dashboard also updates these columns from the UI:
-   --   apply_status, applied_at_manual, user_notes, pinned, reply_status
-   CREATE POLICY "update_status" ON jb_scraped_jobs FOR UPDATE TO anon
-     USING (true) WITH CHECK (true);
-
-   -- Repeat for the other tables (read-only is fine for them):
-   ALTER TABLE jb_generated_resumes ENABLE ROW LEVEL SECURITY;
-   CREATE POLICY "read_all" ON jb_generated_resumes FOR SELECT TO anon USING (true);
-   ALTER TABLE jb_outreach_emails ENABLE ROW LEVEL SECURITY;
-   CREATE POLICY "read_all" ON jb_outreach_emails FOR SELECT TO anon USING (true);
-   ALTER TABLE jb_linkedin_notes ENABLE ROW LEVEL SECURITY;
-   CREATE POLICY "read_all" ON jb_linkedin_notes FOR SELECT TO anon USING (true);
-   CREATE POLICY "update_status" ON jb_linkedin_notes FOR UPDATE TO anon
-     USING (true) WITH CHECK (true);
-   ALTER TABLE jb_token_usage ENABLE ROW LEVEL SECURITY;
-   CREATE POLICY "read_all" ON jb_token_usage FOR SELECT TO anon USING (true);
-   ```
-
-   For a personal-use-only deployment behind a tunnel, you can also disable
-   RLS entirely — but at that point, swap the anon key for a per-user secret
-   and gate the dashboard behind basic auth at the tunnel layer.
-
-## Run
+## Setup
 
 ```bash
-# Start the static server (also resolves resume_id → on-disk PDFs)
-uv run python -m dashboard.server
+cd dashboard
+cp .env.local.example .env.local
+# Edit .env.local — put your Supabase URL + anon key in there.
 
-# Open http://localhost:8765/
+# (Linux/Mac)  npm install
+# (Windows)    npm install --legacy-peer-deps   # if peerDeps complain
+npm install
+
+npm run dev
+# → http://localhost:3000
 ```
 
-The service (`uv run python -m src.service`) writes to the same Postgres.
-Refresh the dashboard to see new runs.
+## Supabase RLS
+
+If RLS is on for the `jb_*` tables, grant `anon` SELECT on:
+
+- `jb_scraped_jobs`, `jb_generated_resumes`, `jb_outreach_emails`,
+  `jb_linkedin_notes`, `jb_token_usage`
+- `v_jb_dashboard_stats`, `v_jb_token_costs_daily`
+
+And UPDATE on the columns the dashboard mutates:
+
+- `jb_scraped_jobs.apply_status`, `applied_at_manual`, `user_notes`, `pinned`
+- `jb_linkedin_notes.note_status`
+
+Template:
+
+```sql
+ALTER TABLE jb_scraped_jobs ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "anon_select" ON jb_scraped_jobs FOR SELECT TO anon USING (true);
+CREATE POLICY "anon_update_user_cols" ON jb_scraped_jobs FOR UPDATE TO anon
+  USING (true) WITH CHECK (true);
+
+ALTER TABLE jb_generated_resumes ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "anon_select" ON jb_generated_resumes FOR SELECT TO anon USING (true);
+
+ALTER TABLE jb_outreach_emails ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "anon_select" ON jb_outreach_emails FOR SELECT TO anon USING (true);
+
+ALTER TABLE jb_linkedin_notes ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "anon_select" ON jb_linkedin_notes FOR SELECT TO anon USING (true);
+CREATE POLICY "anon_update_note_status" ON jb_linkedin_notes FOR UPDATE TO anon
+  USING (true) WITH CHECK (true);
+
+ALTER TABLE jb_token_usage ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "anon_select" ON jb_token_usage FOR SELECT TO anon USING (true);
+```
+
+For personal-use localhost (no internet exposure), it's also fine to leave
+RLS off entirely.
 
 ## Pages
 
-| URL                    | What it shows                                                  |
-|------------------------|----------------------------------------------------------------|
-| `/`                    | Overview · stat cards, funnel, tier mix, activity chart, costs |
-| `/applications.html`   | Job applications table · click-to-open dialog · mark applied   |
-| `/outreach.html`       | Sent emails · subject preview · reply tracking                 |
-| `/linkedin.html`       | LinkedIn notes · copy-paste + open profile                     |
-| `/costs.html`          | Token usage charts · cost per model/task/job · recent calls    |
+| Route             | What                                                           |
+|-------------------|----------------------------------------------------------------|
+| `/`               | Overview · KPI strip, activity line, tier donut, country bars, channel mix, funnel, recent + follow-ups |
+| `/applications`   | The work surface · filterable table → click any row → dialog with JD, resume preview, status dropdown that writes back |
+| `/outreach`       | Sent emails · subject, persona, reply tracking, body in dialog |
+| `/linkedin`       | LinkedIn note drafts · big "Copy + open profile" CTA that auto-marks sent |
+| `/costs`          | Per-call token + cost analytics — by task, by model, recent calls table |
 
-## How status changes propagate
+## Docker (later)
 
-When you change apply_status to "Applied" from the dashboard:
-1. The dropdown calls `supabase.from('jb_scraped_jobs').update(...)` directly.
-2. `applied_at_manual = NOW()` is set so the Overview funnel updates.
-3. Reply tracker (`src/reply_tracker.py`, runs every 4h via `--watch`) starts
-   watching that company's email thread.
-4. If a reply comes in, `reply_status` flips to `replied|rejected|interview|offer`
-   and the row's status badge updates on next dashboard refresh.
+The Next app is a single process that talks to Supabase over HTTPS, so it
+containerises trivially:
+
+```dockerfile
+FROM node:22-alpine
+WORKDIR /app
+COPY package.json package-lock.json* ./
+RUN npm ci
+COPY . .
+RUN npm run build
+EXPOSE 3000
+CMD ["npm", "run", "start"]
+```
+
+The Python service runs as a separate container — they don't need to
+talk to each other; they both talk to Supabase.
+
+## Design language
+
+Warm editorial cream — `#FAF8F4` canvas, `#3D2E1E` ink, sand/tan accents,
+muted semantic colours (green, blue, red). 0.5px hairlines everywhere
+instead of 1px borders. No glassmorphism, no dark mode, no gradients on
+text. Mirrors the look you screenshotted from the outreach analytics mock.

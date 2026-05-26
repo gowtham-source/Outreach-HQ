@@ -276,39 +276,37 @@ def run_pipeline(
         print(f"📝 PHASE 4: Resume Generation ({len(apply_targets)} jobs)")
         print("═" * 40 + "\n")
 
-        from .resume_agent import generate_resume_for_job
+        from .resume_worker import generate_resumes_parallel
         from .web_application_agent import apply_to_job_url
 
+        # Build scored_map so we can annotate results with tier/score
+        scored_map = {
+            t["row"].get("id"): t["scored"]
+            for t in apply_targets
+            if t["row"].get("id") is not None
+        }
+
+        worker_results = generate_resumes_parallel(
+            [t["row"] for t in apply_targets],
+            max_workers=1 if mode == "test" else 4,
+        )
+
         resumes_out: list[dict] = []
-        for i, target in enumerate(apply_targets, 1):
-            row = target["row"]
-            scored = target["scored"]
-            label = f"[{i}/{len(apply_targets)}] {row.get('title','?')} @ {row.get('company_name') or row.get('company','?')}"
-            print(f"\n→ {label}")
-            try:
-                rg = generate_resume_for_job(row)
-                resumes_out.append({
-                    "job_id": row.get("id"),
-                    "title": row.get("title"),
-                    "company": row.get("company_name") or row.get("company"),
-                    "tier": scored.tier if scored else row.get("priority_tier"),
-                    "score": scored.composite if scored else row.get("composite_score"),
-                    "resume_id": rg.get("db_id"),
-                    "pdf_path": rg.get("pdf_path"),
-                    "ats_coverage": (rg.get("review") or {}).get("ats_coverage_pct"),
-                    "compile_ok": rg.get("compile_ok"),
-                    "ok": bool(rg.get("pdf_path")),
-                })
-            except Exception as e:
-                print(f"   ❌ Resume gen failed: {e}")
-                if mode == "test":
-                    traceback.print_exc()
-                resumes_out.append({
-                    "job_id": row.get("id"),
-                    "title": row.get("title"),
-                    "error": str(e),
-                    "ok": False,
-                })
+        for wr in worker_results:
+            scored = scored_map.get(wr.job_id)
+            resumes_out.append({
+                "job_id":      wr.job_id,
+                "title":       wr.title,
+                "company":     wr.company,
+                "tier":        scored.tier if scored else None,
+                "score":       scored.composite if scored else None,
+                "resume_id":   wr.resume_id,
+                "pdf_path":    wr.pdf_path,
+                "ats_coverage": wr.ats_coverage,
+                "compile_ok":  wr.status == "ready",
+                "ok":          wr.status == "ready",
+                "error":       wr.error,
+            })
         results["resumes"] = resumes_out
 
         # Phase 5: Auto-Apply via browser-use

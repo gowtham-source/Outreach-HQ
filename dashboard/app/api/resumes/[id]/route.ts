@@ -1,5 +1,5 @@
 // Server-side route that serves a generated resume PDF by jb_generated_resumes.id.
-// Reads either the on-disk pdf_path or the inline pdf_bytes BYTEA fallback.
+// Always reads pdf_bytes (BYTEA) from the DB — no local file dependency.
 //
 // We use the SERVICE_ROLE key here (NOT the anon key) so we can read pdf_bytes
 // even when RLS is enabled. Put it in dashboard/.env.local as
@@ -8,9 +8,6 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { readFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
 
 export const dynamic = "force-dynamic";
 
@@ -30,12 +27,12 @@ export async function GET(_req: NextRequest, ctx: { params: { id: string } }) {
     return new NextResponse("Invalid resume id", { status: 400 });
   }
 
-  let row: { pdf_path: string | null; pdf_bytes: Buffer | null } | null = null;
+  let row: { pdf_bytes: string | Buffer | null } | null = null;
   try {
     const sb = admin();
     const { data, error } = await sb
       .from("jb_generated_resumes")
-      .select("pdf_path, pdf_bytes")
+      .select("pdf_bytes")
       .eq("id", id)
       .maybeSingle();
     if (error) throw error;
@@ -45,36 +42,6 @@ export async function GET(_req: NextRequest, ctx: { params: { id: string } }) {
   }
 
   if (!row) return new NextResponse("Resume not found", { status: 404 });
-
-  // Prefer the on-disk path so we don't pull bytes through Postgres if we
-  // don't have to.
-  if (row.pdf_path) {
-    // Resolve relative to the repo root (dashboard runs from ./dashboard)
-    const repoRoot = resolve(process.cwd(), "..");
-    const candidates = [
-      row.pdf_path,                                    // absolute
-      resolve(process.cwd(), row.pdf_path),            // relative to dashboard/
-      resolve(repoRoot, row.pdf_path),                 // relative to repo root
-    ];
-    for (const p of candidates) {
-      if (existsSync(p)) {
-        try {
-          const data = await readFile(p);
-          const blob = new Blob([new Uint8Array(data)], { type: "application/pdf" });
-          return new NextResponse(blob, {
-            status: 200,
-            headers: {
-              "Content-Type":  "application/pdf",
-              "Cache-Control": "no-store",
-              "Content-Disposition": `inline; filename="resume_${id}.pdf"`,
-            },
-          });
-        } catch {
-          // fall through to pdf_bytes
-        }
-      }
-    }
-  }
 
   if (row.pdf_bytes) {
     // Supabase returns BYTEA as a base64 string. Convert.

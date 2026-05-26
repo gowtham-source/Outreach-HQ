@@ -137,12 +137,11 @@ def _score_phase(raw_jobs: list[dict]) -> dict:
 
 def _classify_apply_path(job_row: dict) -> str:
     """Decide apply_path for a job:
-       S/A         → outreach_only  (we'll cold-pitch the founder/HR)
-       B           → manual         (user clicks Apply in dashboard)
+       S/A/B       → outreach_only  (we'll cold-pitch the founder/HR)
        C / Skip    → manual         (low priority but still surfaced)
     """
     tier = (job_row.get("priority_tier") or "C").upper()
-    if tier in ("S", "A"):
+    if tier in ("S", "A", "B"):
         return "outreach_only"
     return "manual"
 
@@ -258,7 +257,6 @@ def _outreach_phase(min_tier: str, max_emails: int, dry_run: bool) -> dict:
                   FROM jb_scraped_jobs
                  WHERE COALESCE(hidden, FALSE) = FALSE
                    AND priority_tier = ANY(%s)
-                   AND apply_path  = 'outreach_only'
                    AND resume_status = 'ready'
                  ORDER BY composite_score DESC NULLS LAST
                 """,

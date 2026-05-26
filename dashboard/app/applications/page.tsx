@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import useSWR from "swr";
 import Link from "next/link";
 import {
-  IconStar, IconStarFilled, IconExternalLink, IconDownload, IconSearch,
+  IconStar, IconStarFilled, IconExternalLink, IconDownload, IconSearch, IconEye, IconX,
 } from "@tabler/icons-react";
 
 import { TopBar } from "@/components/TopBar";
@@ -193,6 +193,34 @@ function FilterSelect({
   );
 }
 
+function PdfModal({ url, onClose }: { url: string; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-ink/50 backdrop-blur-sm" onClick={onClose} />
+      <div className="relative w-full max-w-4xl h-[90vh] bg-paper rounded-lg border-border hairline shadow-2xl flex flex-col">
+        <div className="flex items-center justify-between px-4 py-2.5 hairline-b border-border">
+          <span className="text-[13px] font-medium text-ink">Resume Preview</span>
+          <div className="flex items-center gap-2">
+            <a href={url} download
+               className="bg-good-bg text-good-ink hover:bg-good-bg/70 text-[11px] px-2.5 py-1 rounded inline-flex items-center gap-1">
+              <IconDownload size={11} /> Download
+            </a>
+            <button onClick={onClose} className="text-faint hover:text-ink p-1">
+              <IconX size={16} />
+            </button>
+          </div>
+        </div>
+        <iframe src={url} className="flex-1 w-full rounded-b-lg" />
+      </div>
+    </div>
+  );
+}
+
 function Row({
   job, onOpen, onPin, onStatus,
 }: {
@@ -201,7 +229,10 @@ function Row({
   onPin: () => void;
   onStatus: (s: ApplyStatus) => void;
 }) {
-  return (
+  const [pdfOpen, setPdfOpen] = useState(false);
+  const pdfUrl = job.resume_id ? `/api/resumes/${job.resume_id}` : null;
+  return (<>
+    {pdfOpen && pdfUrl && <PdfModal url={pdfUrl} onClose={() => setPdfOpen(false)} />}
     <tr className="hover:bg-soft/40 transition-colors cursor-pointer hairline-b border-[#F0EAE0]"
         onClick={onOpen}>
       <td className="py-2 px-3" onClick={(e) => { e.stopPropagation(); onPin(); }}>
@@ -238,6 +269,20 @@ function Row({
       </td>
       <td className="py-2.5 px-3 text-right" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-end gap-1.5">
+          {pdfUrl && job.resume_status === "ready" && (
+            <>
+              <button onClick={() => setPdfOpen(true)}
+                 className="bg-chip text-sand-800 hover:bg-sand-300/70 text-[11px] px-2 py-1 rounded inline-flex items-center gap-1"
+                 title="Preview resume PDF">
+                <IconEye size={11} /> View
+              </button>
+              <a href={pdfUrl} download
+                 className="bg-good-bg text-good-ink hover:bg-good-bg/70 text-[11px] px-2 py-1 rounded inline-flex items-center gap-1"
+                 title="Download resume PDF">
+                <IconDownload size={11} /> PDF
+              </a>
+            </>
+          )}
           {(job.apply_url || job.job_url) && (
             <a href={job.apply_url ?? job.job_url ?? ""} target="_blank" rel="noreferrer"
                className="bg-chip text-sand-800 hover:bg-sand-300/70 text-[11px] px-2 py-1 rounded inline-flex items-center gap-1"
@@ -245,17 +290,10 @@ function Row({
               <IconExternalLink size={11} /> Apply
             </a>
           )}
-          {job.resume_id && job.resume_status === "ready" && (
-            <a href={`/api/resumes/${job.resume_id}`} download
-               className="bg-good-bg text-good-ink hover:bg-good-bg/70 text-[11px] px-2 py-1 rounded inline-flex items-center gap-1"
-               title="Download resume">
-              <IconDownload size={11} /> PDF
-            </a>
-          )}
         </div>
       </td>
     </tr>
-  );
+  </> );
 }
 
 function cap(s: string) { return s.charAt(0).toUpperCase() + s.slice(1); }

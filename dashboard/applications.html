@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8" />
+<title>Applications · Project-Job</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+<script src="./config.js"></script>
+<script src="./common.js"></script>
+<style>
+  body { font-family: "Inter", sans-serif; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.06); border-radius: 4px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.12); }
+  .truncate-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+</style>
+</head>
+<body class="bg-zinc-950 text-zinc-100 min-h-screen"
+      x-data="appsPage()"
+      x-init="init()">
+
+<div class="flex">
+  <div id="sidebar"></div>
+
+  <main class="flex-1 px-10 py-8 max-w-[1600px]">
+
+    <!-- HEADER -->
+    <header class="flex items-end justify-between mb-6">
+      <div>
+        <h1 class="text-3xl font-semibold tracking-tight">Applications</h1>
+        <p class="text-zinc-400 mt-1 text-sm">Click any row to view the full JD · mark as applied when done</p>
+      </div>
+      <div class="text-xs text-zinc-500" x-text="`${jobs.length} of ${total} shown`"></div>
+    </header>
+
+    <!-- FILTERS -->
+    <div class="flex flex-wrap items-center gap-2 mb-5">
+      <input  x-model.debounce.300ms="search" @input="reload()"
+              type="text" placeholder="Search title, company, location…"
+              class="flex-1 min-w-72 max-w-md px-3.5 py-2 rounded-lg bg-zinc-900/80 ring-1 ring-white/5 text-sm placeholder:text-zinc-500 focus:outline-none focus:ring-violet-400/40" />
+
+      <select x-model="filter.tier" @change="reload()"
+              class="px-3 py-2 rounded-lg bg-zinc-900/80 ring-1 ring-white/5 text-sm focus:outline-none focus:ring-violet-400/40">
+        <option value="">All tiers</option>
+        <option value="S">S tier</option>
+        <option value="A">A tier</option>
+        <option value="B">B tier</option>
+        <option value="C">C tier</option>
+      </select>
+
+      <select x-model="filter.apply_status" @change="reload()"
+              class="px-3 py-2 rounded-lg bg-zinc-900/80 ring-1 ring-white/5 text-sm focus:outline-none focus:ring-violet-400/40">
+        <option value="">Any status</option>
+        <option value="pending">Pending</option>
+        <option value="applied">Applied</option>
+        <option value="rejected">Rejected</option>
+        <option value="interview">Interview</option>
+        <option value="offer">Offer</option>
+        <option value="ghosted">Ghosted</option>
+      </select>
+
+      <select x-model="filter.resume_status" @change="reload()"
+              class="px-3 py-2 rounded-lg bg-zinc-900/80 ring-1 ring-white/5 text-sm focus:outline-none focus:ring-violet-400/40">
+        <option value="">Any resume</option>
+        <option value="ready">Resume ready</option>
+        <option value="pending">Resume pending</option>
+        <option value="failed">Resume failed</option>
+      </select>
+
+      <label class="flex items-center gap-2 px-3 py-2 rounded-lg bg-zinc-900/80 ring-1 ring-white/5 text-sm cursor-pointer">
+        <input type="checkbox" x-model="filter.pinnedOnly" @change="reload()"
+               class="accent-violet-400 w-3.5 h-3.5" />
+        <span>Pinned only</span>
+      </label>
+
+      <button @click="reload()"
+              class="px-3 py-2 rounded-lg bg-violet-500/10 ring-1 ring-violet-400/20 text-violet-300 hover:bg-violet-500/20 text-sm">
+        ↻
+      </button>
+    </div>
+
+    <!-- TABLE -->
+    <section class="rounded-2xl bg-zinc-900/40 ring-1 ring-white/5 overflow-hidden">
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead class="text-xs text-zinc-500 bg-zinc-950/60 border-b border-white/5 sticky top-0">
+            <tr class="text-left">
+              <th class="px-4 py-3 w-8"></th>
+              <th class="px-4 py-3 font-medium">Title</th>
+              <th class="px-4 py-3 font-medium">Company</th>
+              <th class="px-4 py-3 font-medium">Location</th>
+              <th class="px-4 py-3 font-medium">Tier</th>
+              <th class="px-4 py-3 font-medium">Resume</th>
+              <th class="px-4 py-3 font-medium">Status</th>
+              <th class="px-4 py-3 font-medium">Last touched</th>
+              <th class="px-4 py-3 font-medium text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-white/5">
+            <template x-for="j in jobs" :key="j.id">
+              <tr class="hover:bg-white/[0.03] transition cursor-pointer group"
+                  @click="openJob(j)">
+                <td class="px-4 py-3" @click.stop>
+                  <button @click="togglePin(j)"
+                          :class="j.pinned ? 'text-amber-400' : 'text-zinc-600 hover:text-amber-400'">
+                    <span x-text="j.pinned ? '★' : '☆'"></span>
+                  </button>
+                </td>
+                <td class="px-4 py-3 max-w-xs">
+                  <div class="text-white font-medium truncate" x-text="j.title"></div>
+                  <div class="text-zinc-500 text-xs truncate-2 mt-0.5"
+                       x-text="(j.description || '').slice(0, 110)"></div>
+                </td>
+                <td class="px-4 py-3 text-zinc-300" x-text="j.company_name"></td>
+                <td class="px-4 py-3 text-zinc-400 text-xs" x-text="j.location"></td>
+                <td class="px-4 py-3">
+                  <span class="px-2 py-0.5 rounded-md text-[10px] ring-1"
+                        :class="fmt.tierClass(j.priority_tier)"
+                        x-text="(j.priority_tier || '?') + ' · ' + (j.composite_score || 0)"></span>
+                </td>
+                <td class="px-4 py-3">
+                  <span class="px-2 py-0.5 rounded-md text-[10px] ring-1"
+                        :class="fmt.statusClass(j.resume_status || 'pending')"
+                        x-text="j.resume_status || 'pending'"></span>
+                </td>
+                <td class="px-4 py-3" @click.stop>
+                  <select :value="j.apply_status || 'pending'"
+                          @change="updateApplyStatus(j, $event.target.value)"
+                          class="px-2 py-1 rounded-md text-[11px] bg-zinc-900 ring-1 ring-white/10 focus:outline-none focus:ring-violet-400/40">
+                    <option value="pending">Pending</option>
+                    <option value="applied">Applied</option>
+                    <option value="rejected">Rejected</option>
+                    <option value="interview">Interview</option>
+                    <option value="offer">Offer</option>
+                    <option value="ghosted">Ghosted</option>
+                    <option value="withdrawn">Withdrawn</option>
+                  </select>
+                </td>
+                <td class="px-4 py-3 text-zinc-500 text-xs"
+                    x-text="fmt.relTime(j.service_processed_at || j.applied_at || j.applied_at_manual || j.created_at)"></td>
+                <td class="px-4 py-3 text-right" @click.stop>
+                  <div class="flex items-center justify-end gap-1.5">
+                    <a x-show="j.apply_url || j.job_url"
+                       :href="j.apply_url || j.job_url" target="_blank"
+                       class="px-2.5 py-1 rounded-md text-[11px] bg-violet-500/10 ring-1 ring-violet-400/20 text-violet-300 hover:bg-violet-500/20"
+                       title="Open apply URL">↗ Apply</a>
+                    <a x-show="j.resume_status === 'ready'"
+                       :href="resumeDownloadUrl(j)"
+                       download
+                       class="px-2.5 py-1 rounded-md text-[11px] bg-emerald-500/10 ring-1 ring-emerald-400/20 text-emerald-300 hover:bg-emerald-500/20"
+                       title="Download resume">↓ PDF</a>
+                  </div>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- empty / loading -->
+      <div x-show="jobs.length === 0 && !loading" class="py-12 text-center text-zinc-500">
+        No jobs match your filters
+      </div>
+      <div x-show="loading" class="py-12 text-center text-zinc-500">
+        <div class="inline-block animate-spin">↻</div> loading…
+      </div>
+
+      <!-- pagination -->
+      <div class="flex items-center justify-between px-4 py-3 border-t border-white/5 text-xs text-zinc-500">
+        <div>Page <span x-text="page + 1"></span> of <span x-text="Math.max(1, Math.ceil(total / pageSize))"></span></div>
+        <div class="flex gap-2">
+          <button @click="page = Math.max(0, page - 1); reload()" :disabled="page === 0"
+                  class="px-3 py-1 rounded-md bg-zinc-900 ring-1 ring-white/5 hover:bg-zinc-800 disabled:opacity-30">← Prev</button>
+          <button @click="page++; reload()" :disabled="(page + 1) * pageSize >= total"
+                  class="px-3 py-1 rounded-md bg-zinc-900 ring-1 ring-white/5 hover:bg-zinc-800 disabled:opacity-30">Next →</button>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- ────────── JOB DETAIL DIALOG ────────── -->
+<div x-show="selected" @keydown.escape.window="selected = null"
+     class="fixed inset-0 z-40 flex items-center justify-center p-4"
+     style="display:none">
+  <div class="absolute inset-0 bg-black/70 backdrop-blur-sm" @click="selected = null"></div>
+  <div class="relative w-full max-w-4xl max-h-[88vh] bg-zinc-950 ring-1 ring-white/10 rounded-2xl shadow-2xl flex flex-col"
+       x-show="selected"
+       x-transition:enter="transition ease-out duration-200"
+       x-transition:enter-start="opacity-0 scale-95"
+       x-transition:enter-end="opacity-100 scale-100">
+    <template x-if="selected">
+      <div class="flex flex-col overflow-hidden">
+        <!-- HEADER -->
+        <header class="px-7 py-5 border-b border-white/5 flex items-start justify-between gap-4">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 mb-1">
+              <span class="px-2 py-0.5 rounded-md text-[10px] ring-1"
+                    :class="fmt.tierClass(selected.priority_tier)"
+                    x-text="(selected.priority_tier || '?') + ' · ' + (selected.composite_score || 0) + 'pt'"></span>
+              <span class="px-2 py-0.5 rounded-md text-[10px] ring-1"
+                    :class="fmt.statusClass(selected.resume_status || 'pending')"
+                    x-text="'resume: ' + (selected.resume_status || 'pending')"></span>
+              <span x-show="selected.apply_path === 'outreach_only'"
+                    class="px-2 py-0.5 rounded-md text-[10px] ring-1 bg-amber-500/20 text-amber-300 ring-amber-400/40">
+                outreach path
+              </span>
+            </div>
+            <h2 class="text-2xl font-semibold tracking-tight text-white truncate" x-text="selected.title"></h2>
+            <div class="text-zinc-400 mt-0.5 truncate">
+              <span x-text="selected.company_name"></span>
+              <span class="text-zinc-600 mx-1.5">·</span>
+              <span x-text="selected.location"></span>
+            </div>
+          </div>
+          <button @click="selected = null"
+                  class="text-zinc-500 hover:text-white text-xl leading-none px-2">×</button>
+        </header>
+
+        <!-- BODY -->
+        <div class="flex-1 overflow-y-auto px-7 py-5">
+
+          <!-- Action row -->
+          <div class="flex flex-wrap items-center gap-2 mb-6">
+            <a x-show="selected.apply_url || selected.job_url"
+               :href="selected.apply_url || selected.job_url" target="_blank"
+               class="px-4 py-2 rounded-lg bg-violet-500 hover:bg-violet-400 text-white font-medium text-sm transition">
+              ↗ Open Apply URL
+            </a>
+            <a x-show="selected.resume_status === 'ready'"
+               :href="resumeDownloadUrl(selected)" download
+               class="px-4 py-2 rounded-lg bg-emerald-500/10 ring-1 ring-emerald-400/20 text-emerald-300 hover:bg-emerald-500/20 text-sm">
+              ↓ Download Resume
+            </a>
+            <button x-show="selected.resume_status === 'ready'"
+                    @click="previewResume(selected)"
+                    class="px-4 py-2 rounded-lg bg-white/5 ring-1 ring-white/10 hover:bg-white/10 text-sm">
+              👁 Preview Resume
+            </button>
+            <button @click="copyToClipboard(selected.apply_url || selected.job_url)"
+                    class="px-4 py-2 rounded-lg bg-white/5 ring-1 ring-white/10 hover:bg-white/10 text-sm">
+              📋 Copy URL
+            </button>
+
+            <div class="ml-auto flex items-center gap-2">
+              <span class="text-xs text-zinc-500">mark as</span>
+              <select :value="selected.apply_status || 'pending'"
+                      @change="updateApplyStatus(selected, $event.target.value); selected.apply_status = $event.target.value"
+                      class="px-3 py-2 rounded-lg text-sm bg-zinc-900 ring-1 ring-white/10 focus:outline-none focus:ring-violet-400/40">
+                <option value="pending">Pending</option>
+                <option value="applied">Applied</option>
+                <option value="rejected">Rejected</option>
+                <option value="interview">Interview</option>
+                <option value="offer">Offer</option>
+                <option value="ghosted">Ghosted</option>
+                <option value="withdrawn">Withdrawn</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Resume preview iframe -->
+          <div x-show="previewing" class="mb-6 rounded-xl overflow-hidden ring-1 ring-white/10">
+            <iframe :src="previewing" class="w-full h-[600px] bg-white"></iframe>
+          </div>
+
+          <!-- Two-col grid -->
+          <div class="grid grid-cols-3 gap-6 mb-6">
+            <div class="col-span-2 space-y-4">
+              <div>
+                <div class="text-xs text-zinc-500 uppercase tracking-wider mb-2">Job description</div>
+                <div class="text-sm text-zinc-300 leading-relaxed whitespace-pre-wrap"
+                     x-text="selected.description || '(no description)'"></div>
+              </div>
+            </div>
+            <aside class="col-span-1 space-y-4">
+              <div class="rounded-xl bg-zinc-900/60 ring-1 ring-white/5 p-4 space-y-3">
+                <div>
+                  <div class="text-[10px] text-zinc-500 uppercase tracking-wider">Match score</div>
+                  <div class="text-2xl font-semibold text-white"
+                       x-text="(selected.composite_score || 0) + ' / 100'"></div>
+                </div>
+                <div>
+                  <div class="text-[10px] text-zinc-500 uppercase tracking-wider">Seniority</div>
+                  <div class="text-sm text-zinc-200" x-text="selected.seniority_level || '—'"></div>
+                </div>
+                <div>
+                  <div class="text-[10px] text-zinc-500 uppercase tracking-wider">Type</div>
+                  <div class="text-sm text-zinc-200" x-text="selected.employment_type || '—'"></div>
+                </div>
+                <div x-show="selected.applied_at_manual">
+                  <div class="text-[10px] text-zinc-500 uppercase tracking-wider">Applied</div>
+                  <div class="text-sm text-zinc-200" x-text="fmt.relTime(selected.applied_at_manual)"></div>
+                </div>
+              </div>
+
+              <div class="rounded-xl bg-zinc-900/60 ring-1 ring-white/5 p-4">
+                <div class="text-[10px] text-zinc-500 uppercase tracking-wider mb-2">Notes</div>
+                <textarea x-model="selected.user_notes"
+                          @blur="updateNotes(selected, selected.user_notes)"
+                          placeholder="Why interesting? Recruiter contact? Salary range mentioned?"
+                          class="w-full h-32 px-3 py-2 rounded-lg bg-zinc-950 ring-1 ring-white/10 text-sm placeholder:text-zinc-600 focus:outline-none focus:ring-violet-400/40 resize-none"></textarea>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </div>
+    </template>
+  </div>
+</div>
+
+
+<script>
+function appsPage() {
+  return {
+    jobs: [],
+    total: 0,
+    loading: true,
+    selected: null,
+    previewing: null,
+    page: 0,
+    pageSize: 50,
+    search: "",
+    filter: { tier: "", apply_status: "", resume_status: "", pinnedOnly: false },
+
+    async init() {
+      document.getElementById("sidebar").innerHTML = window.renderSidebar("applications");
+      await this.reload();
+
+      // If URL has ?id=, auto-open that job
+      const params = new URLSearchParams(location.search);
+      const id = params.get("id");
+      if (id) {
+        const { data } = await sb.from("jb_scraped_jobs").select("*").eq("id", id).single();
+        if (data) this.openJob(data);
+      }
+    },
+
+    async reload() {
+      this.loading = true;
+      let q = sb.from("jb_scraped_jobs")
+        .select("*", { count: "exact" })
+        .neq("hidden", true)
+        .order("pinned", { ascending: false })
+        .order("composite_score", { ascending: false, nullsFirst: false })
+        .range(this.page * this.pageSize, (this.page + 1) * this.pageSize - 1);
+
+      if (this.search) {
+        const s = `%${this.search}%`;
+        q = q.or(`title.ilike.${s},company_name.ilike.${s},location.ilike.${s}`);
+      }
+      if (this.filter.tier)          q = q.eq("priority_tier",  this.filter.tier);
+      if (this.filter.apply_status)  q = q.eq("apply_status",   this.filter.apply_status);
+      if (this.filter.resume_status) q = q.eq("resume_status",  this.filter.resume_status);
+      if (this.filter.pinnedOnly)    q = q.eq("pinned", true);
+
+      const { data, count, error } = await q;
+      if (error) {
+        console.error(error);
+        window.toast("Load failed: " + error.message, "err");
+      }
+      this.jobs  = data || [];
+      this.total = count || 0;
+      this.loading = false;
+    },
+
+    openJob(j) {
+      this.selected = { ...j };
+      this.previewing = null;
+      const params = new URLSearchParams(location.search);
+      params.set("id", j.id);
+      history.replaceState(null, "", "?" + params.toString());
+    },
+
+    resumeDownloadUrl(j) {
+      // The Python `dashboard/server.py` (optional) serves resumes/ at /resumes/.
+      // Otherwise resume_id can be turned into a Supabase Storage URL.
+      if (!j.resume_id) return "#";
+      return `${window.PJ_CONFIG.RESUME_BASE}/${j.resume_id}.pdf`;
+    },
+
+    async previewResume(j) {
+      this.previewing = this.resumeDownloadUrl(j);
+    },
+
+    async updateApplyStatus(j, status) {
+      const patch = { apply_status: status };
+      if (status === "applied" && !j.applied_at_manual) patch.applied_at_manual = new Date().toISOString();
+      const { error } = await sb.from("jb_scraped_jobs").update(patch).eq("id", j.id);
+      if (error) {
+        window.toast("Update failed: " + error.message, "err");
+      } else {
+        window.toast(`Marked as ${status}`, "ok");
+        j.apply_status = status;
+        if (patch.applied_at_manual) j.applied_at_manual = patch.applied_at_manual;
+      }
+    },
+
+    async updateNotes(j, notes) {
+      const { error } = await sb.from("jb_scraped_jobs").update({ user_notes: notes }).eq("id", j.id);
+      if (!error) window.toast("Notes saved", "ok");
+    },
+
+    async togglePin(j) {
+      const newVal = !j.pinned;
+      j.pinned = newVal;
+      const { error } = await sb.from("jb_scraped_jobs").update({ pinned: newVal }).eq("id", j.id);
+      if (error) {
+        j.pinned = !newVal;
+        window.toast("Pin failed: " + error.message, "err");
+      }
+    },
+  };
+}
+</script>
+
+</body>
+</html>

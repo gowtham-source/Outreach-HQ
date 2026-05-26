@@ -275,7 +275,12 @@ Respond in this exact JSON format:
 
 Be factual. Inventing details to fill these fields is worse than empty strings."""
 
-    response = model.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+    from .token_tracker import track_call
+    response = track_call(
+        task="outreach.llm", model="gemini-2.5-flash",
+        request_summary=prompt[:200],
+        call=lambda: model.models.generate_content(model="gemini-2.5-flash", contents=prompt),
+    )
     text = response.text.strip()
 
     try:
@@ -673,7 +678,12 @@ Return EXACTLY this JSON (no markdown fences):
   "pitch_summary": "one-sentence summary of the unique value proposition (≤25 words)"
 }}"""
 
-    response = model.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+    from .token_tracker import track_call
+    response = track_call(
+        task="outreach.llm", model="gemini-2.5-flash",
+        request_summary=prompt[:200],
+        call=lambda: model.models.generate_content(model="gemini-2.5-flash", contents=prompt),
+    )
     text = response.text.strip()
 
     try:
@@ -783,7 +793,12 @@ Return EXACTLY this JSON:
   "pitch_summary": "one-sentence value proposition"
 }}"""
 
-    response = model.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+    from .token_tracker import track_call
+    response = track_call(
+        task="outreach.llm", model="gemini-2.5-flash",
+        request_summary=prompt[:200],
+        call=lambda: model.models.generate_content(model="gemini-2.5-flash", contents=prompt),
+    )
     text = response.text.strip()
 
     try:

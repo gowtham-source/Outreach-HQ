@@ -92,18 +92,25 @@ def _load_kb() -> dict:
     return get_all_knowledge()
 
 
-def _call_model(client: genai.Client, prompt: str) -> str:
-    """Call Gemini with automatic model fallback on 503 overload."""
+def _call_model(client: genai.Client, prompt: str, *, task: str = "resume.generic") -> str:
+    """Call Gemini with automatic model fallback on 503 overload.
+    Every successful call is logged to jb_token_usage via token_tracker."""
     global MODEL_NAME
     import time
     from google.genai import errors as genai_errors
+    from .token_tracker import track_call
 
     for model_id in MODEL_PREFERENCE:
         MODEL_NAME = model_id
         try:
-            response = client.models.generate_content(
+            response = track_call(
+                task=task,
                 model=model_id,
-                contents=prompt,
+                request_summary=prompt[:200],
+                call=lambda mid=model_id: client.models.generate_content(
+                    model=mid,
+                    contents=prompt,
+                ),
             )
             return response.text.strip()
         except genai_errors.ServerError as e:

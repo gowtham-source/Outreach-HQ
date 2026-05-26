@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8" />
+<title>Token Costs · Project-Job</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script src="./config.js"></script>
+<script src="./common.js"></script>
+<style>body { font-family: "Inter", sans-serif; }</style>
+</head>
+<body class="bg-zinc-950 text-zinc-100 min-h-screen">
+
+<div class="flex">
+  <div id="sidebar"></div>
+
+  <main class="flex-1 px-10 py-8 max-w-7xl">
+    <header class="mb-8">
+      <h1 class="text-3xl font-semibold tracking-tight">Token Costs</h1>
+      <p class="text-zinc-400 mt-1 text-sm">Cost per call · per model · per task · for clear unit economics</p>
+    </header>
+
+    <section id="cost-cards" class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8"></section>
+
+    <section class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-8">
+      <!-- Cost per task pie -->
+      <div class="rounded-2xl bg-zinc-900/60 ring-1 ring-white/5 p-6">
+        <h2 class="text-sm text-zinc-300 uppercase tracking-wider mb-4">Cost by task</h2>
+        <div class="h-64 relative"><canvas id="task-pie"></canvas></div>
+      </div>
+      <!-- Cost per model pie -->
+      <div class="rounded-2xl bg-zinc-900/60 ring-1 ring-white/5 p-6">
+        <h2 class="text-sm text-zinc-300 uppercase tracking-wider mb-4">Cost by model</h2>
+        <div class="h-64 relative"><canvas id="model-pie"></canvas></div>
+      </div>
+      <!-- Cost per job histogram -->
+      <div class="rounded-2xl bg-zinc-900/60 ring-1 ring-white/5 p-6">
+        <h2 class="text-sm text-zinc-300 uppercase tracking-wider mb-4">Cost per job</h2>
+        <div class="h-64 relative"><canvas id="per-job-bar"></canvas></div>
+      </div>
+    </section>
+
+    <section class="rounded-2xl bg-zinc-900/40 ring-1 ring-white/5 overflow-hidden">
+      <header class="px-6 py-4 border-b border-white/5">
+        <h2 class="text-sm text-zinc-300 uppercase tracking-wider">Recent calls</h2>
+      </header>
+      <div class="overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead class="text-xs text-zinc-500 bg-zinc-950/60 border-b border-white/5">
+          <tr class="text-left">
+            <th class="px-4 py-3 font-medium">When</th>
+            <th class="px-4 py-3 font-medium">Task</th>
+            <th class="px-4 py-3 font-medium">Model</th>
+            <th class="px-4 py-3 font-medium text-right">In tokens</th>
+            <th class="px-4 py-3 font-medium text-right">Out tokens</th>
+            <th class="px-4 py-3 font-medium text-right">Latency</th>
+            <th class="px-4 py-3 font-medium text-right">Cost</th>
+          </tr>
+        </thead>
+        <tbody id="recent-rows" class="divide-y divide-white/5"></tbody>
+      </table>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+document.getElementById("sidebar").innerHTML = window.renderSidebar("costs");
+
+(async function() {
+  // top stat cards
+  const { data: roll } = await sb.from("jb_token_usage")
+    .select("input_tokens,output_tokens,reasoning_tokens,cost_usd")
+    .gte("occurred_at", new Date(Date.now() - 7 * 86400000).toISOString());
+
+  let totalCost = 0, totalIn = 0, totalOut = 0, totalThink = 0, calls = (roll || []).length;
+  (roll || []).forEach(r => {
+    totalCost  += parseFloat(r.cost_usd || 0);
+    totalIn    += parseInt(r.input_tokens  || 0);
+    totalOut   += parseInt(r.output_tokens || 0);
+    totalThink += parseInt(r.reasoning_tokens || 0);
+  });
+  document.getElementById("cost-cards").innerHTML = [
+    { label: "Cost (7d)", value: fmt.money(totalCost), accent: "emerald", delta: `${calls} calls` },
+    { label: "Input tokens",  value: fmt.int(totalIn),  accent: "violet" },
+    { label: "Output tokens", value: fmt.int(totalOut), accent: "sky" },
+    { label: "Thinking tokens", value: fmt.int(totalThink), accent: "amber" },
+  ].map(window.statCard).join("");
+
+  // task pie
+  const taskAgg = {};
+  (roll || []).forEach(r => {});  // populated below by separate group query
+  const { data: byTask } = await sb.from("jb_token_usage")
+    .select("task,cost_usd")
+    .gte("occurred_at", new Date(Date.now() - 30 * 86400000).toISOString());
+  (byTask || []).forEach(r => taskAgg[r.task] = (taskAgg[r.task] || 0) + parseFloat(r.cost_usd || 0));
+
+  const palette = ["#a78bfa","#34d399","#fbbf24","#f472b6","#60a5fa","#f87171","#22d3ee","#c084fc"];
+  new Chart(document.getElementById("task-pie"), {
+    type: "doughnut",
+    data: {
+      labels: Object.keys(taskAgg),
+      datasets: [{ data: Object.values(taskAgg), backgroundColor: palette, borderColor: "rgba(0,0,0,0.4)", borderWidth: 2 }],
+    },
+    options: { responsive: true, maintainAspectRatio: false, cutout: "60%",
+      plugins: { legend: { position: "right", labels: { color: "#a1a1aa", font: { size: 11 } } } } }
+  });
+
+  // model pie
+  const modelAgg = {};
+  const { data: byModel } = await sb.from("jb_token_usage")
+    .select("model,cost_usd")
+    .gte("occurred_at", new Date(Date.now() - 30 * 86400000).toISOString());
+  (byModel || []).forEach(r => modelAgg[r.model] = (modelAgg[r.model] || 0) + parseFloat(r.cost_usd || 0));
+  new Chart(document.getElementById("model-pie"), {
+    type: "doughnut",
+    data: {
+      labels: Object.keys(modelAgg).map(m => m.replace("gemini-", "")),
+      datasets: [{ data: Object.values(modelAgg), backgroundColor: palette, borderColor: "rgba(0,0,0,0.4)", borderWidth: 2 }],
+    },
+    options: { responsive: true, maintainAspectRatio: false, cutout: "60%",
+      plugins: { legend: { position: "right", labels: { color: "#a1a1aa", font: { size: 11 } } } } }
+  });
+
+  // per-job histogram
+  const perJobMap = {};
+  const { data: perJob } = await sb.from("jb_token_usage")
+    .select("job_id,cost_usd")
+    .not("job_id", "is", null)
+    .gte("occurred_at", new Date(Date.now() - 30 * 86400000).toISOString());
+  (perJob || []).forEach(r => perJobMap[r.job_id] = (perJobMap[r.job_id] || 0) + parseFloat(r.cost_usd || 0));
+  const sorted = Object.entries(perJobMap).sort((a,b) => b[1] - a[1]).slice(0, 20);
+  new Chart(document.getElementById("per-job-bar"), {
+    type: "bar",
+    data: {
+      labels: sorted.map(([id]) => "#" + id),
+      datasets: [{ label: "USD", data: sorted.map(([_, v]) => v), backgroundColor: "rgba(167,139,250,0.7)", borderRadius: 4 }],
+    },
+    options: { responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { ticks: { color: "#52525b", font: { size: 10 } }, grid: { display: false } },
+        y: { ticks: { color: "#52525b", font: { size: 10 }, callback: v => "$" + v.toFixed(3) }, grid: { color: "rgba(255,255,255,0.04)" } },
+      },
+    }
+  });
+
+  // recent calls
+  const { data: recent } = await sb.from("jb_token_usage").select("*")
+    .order("occurred_at", { ascending: false }).limit(50);
+  document.getElementById("recent-rows").innerHTML = (recent || []).map(r => `
+    <tr class="hover:bg-white/5 transition">
+      <td class="px-4 py-2.5 text-zinc-400 text-xs whitespace-nowrap">${fmt.relTime(r.occurred_at)}</td>
+      <td class="px-4 py-2.5"><span class="px-2 py-0.5 rounded-md text-[10px] bg-zinc-800/70 ring-1 ring-white/5 text-zinc-300">${r.task}</span>${r.sub_task ? `<span class="text-zinc-600 text-xs ml-1">${r.sub_task}</span>` : ""}</td>
+      <td class="px-4 py-2.5 text-zinc-300 text-xs font-mono">${r.model.replace("gemini-", "")}</td>
+      <td class="px-4 py-2.5 text-right text-zinc-300 tabular-nums">${fmt.int(r.input_tokens)}</td>
+      <td class="px-4 py-2.5 text-right text-zinc-300 tabular-nums">${fmt.int(r.output_tokens)}</td>
+      <td class="px-4 py-2.5 text-right text-zinc-500 text-xs tabular-nums">${r.latency_ms ? r.latency_ms + "ms" : "—"}</td>
+      <td class="px-4 py-2.5 text-right text-emerald-300 tabular-nums">${fmt.money(r.cost_usd)}</td>
+    </tr>
+  `).join("") || `<tr><td colspan="7" class="py-6 text-center text-zinc-500">no LLM calls logged yet</td></tr>`;
+})();
+</script>
+
+</body>
+</html>

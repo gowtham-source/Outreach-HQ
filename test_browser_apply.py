@@ -66,8 +66,14 @@ async def run(
     description: str,
     auto_submit: bool,
     headless: bool,
+    use_v2: bool = False,
 ) -> dict:
-    from src.web_application_agent import apply_to_job_url
+    if use_v2:
+        from src.web_application_agent_v2 import apply_to_job_url
+        logger.info("Using AGENTS V2 (AX-tree + refs)")
+    else:
+        from src.web_application_agent import apply_to_job_url
+        logger.info("Using AGENTS V1 (DOM extractor + SoM screenshots)")
 
     resume_path = Path(resume_pdf)
     if not resume_path.exists():
@@ -172,6 +178,7 @@ def main() -> None:
     parser.add_argument("--location", default=DEFAULT_LOCATION,help="Job location")
     parser.add_argument("--submit",   action="store_true",     help="Actually click Submit")
     parser.add_argument("--headless", action="store_true",     help="Run Chrome headless")
+    parser.add_argument("--v2",       action="store_true",     help="Use agents_v2 (AX-tree + refs)")
 
     args = parser.parse_args()
 
@@ -184,6 +191,7 @@ def main() -> None:
         description=DEFAULT_DESC,
         auto_submit=args.submit,
         headless=args.headless,
+        use_v2=args.v2,
     ))
 
     _print_result(result)

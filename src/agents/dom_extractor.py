@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 # ──────────────────────────────────────────────────────────────────────
 
 EXTRACT_JS = r"""
-(function() {
+return (function() {
   const SELECTOR = [
     'input', 'button', 'select', 'textarea',
     'a[href]',

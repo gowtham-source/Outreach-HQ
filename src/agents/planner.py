@@ -221,7 +221,7 @@ class Planner:
         api_key: str,
         model: str = DEFAULT_PRIMARY_MODEL,
         auto_submit: bool = False,
-        thinking_budget: int = 256,
+        thinking_budget: int = 1024,
     ):
         self.client = genai.Client(api_key=api_key)
         self.model = model

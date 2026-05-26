@@ -134,7 +134,7 @@ class Actions:
     def navigate(self, url: str, **_) -> ActionResult:
         try:
             self.driver.get(url)
-            time.sleep(2.0)  # let the page settle
+            time.sleep(3.0)  # let SPA/React pages fully render
             return ActionResult(
                 ok=True, action="navigate", args={"url": url},
                 state_change_hint=f"navigated to {url}",

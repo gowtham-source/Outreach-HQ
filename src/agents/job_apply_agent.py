@@ -245,8 +245,21 @@ class JobApplyAgent:
         except Exception as e:
             logger.debug("fingerprint verify skipped: %s", e)
 
-        # Step 0 — navigate
-        nav = self.actions.navigate(url=job_url)  # type: ignore[union-attr]
+        # Step 0 — navigate (up to 3 attempts with backoff for transient ERR_CONNECTION_CLOSED)
+        nav = None
+        _NAV_RETRIES = 3
+        for _attempt in range(_NAV_RETRIES):
+            nav = self.actions.navigate(url=job_url)  # type: ignore[union-attr]
+            if nav.ok:
+                break
+            logger.warning(
+                "navigate attempt %d/%d failed: %s", _attempt + 1, _NAV_RETRIES, nav.reason[:120]
+            )
+            if _attempt < _NAV_RETRIES - 1:
+                wait_secs = 4 * (_attempt + 1)   # 4s, 8s
+                logger.info("retrying in %ds …", wait_secs)
+                time.sleep(wait_secs)
+
         self._record_step(0, nav, observation_url=job_url)
         if not nav.ok:
             self._screenshot_on_error(step_no=0)

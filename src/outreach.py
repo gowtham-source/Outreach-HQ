@@ -153,7 +153,8 @@ def _get_cached_research(company_linkedin_url: str) -> Optional[dict]:
         with conn.cursor() as cur:
             cur.execute(
                 """SELECT company_name, website, product_summary, tech_stack,
-                          pain_points, raw_company_data
+                          pain_points, domain, specific_observation,
+                          growth_stage, key_differentiator, raw_company_data
                    FROM jb_company_research_cache
                    WHERE company_linkedin_url = %s""",
                 (company_linkedin_url.split("?")[0].rstrip("/"),),
@@ -238,17 +239,41 @@ DESCRIPTION:
 JOB POSTING (they're hiring for this role):
 {jd_text[:1500]}
 
+═══ DOMAIN — be precise ═══
+Identify the *actual* domain this company operates in, in plain language.
+Examples: "ropeway/cable-car infrastructure", "vehicle rental marketplace",
+"clinical genomics", "supply-chain visibility SaaS". DO NOT use buzzwords
+("AI platform", "next-gen tech") — those teach the writer nothing.
+
+═══ specific_observation — GROUNDING RULE ═══
+This is the single sentence the cold email will open with. It MUST be
+extracted directly from the DESCRIPTION or JD above — a fact a reader could
+find by ctrl-F. Examples of GOOD observations:
+  - "JD mentions migrating from monolith to event-driven microservices for fleet telemetry"
+  - "Description says they handle 14B+ ML inferences per day for ad ranking"
+  - "JD lists the ML platform team owns Ray + Kubernetes for batch training"
+
+Examples of FORBIDDEN observations (hallucinations):
+  - "deep dive into Network Prototyping" (only valid if those exact words appear)
+  - "focus on developing new digital products" (too generic)
+  - "building cutting-edge AI" (buzzword, says nothing)
+
+If you cannot find a concrete, verifiable observation in the data → return
+empty string "". The downstream writer will skip personalization rather
+than invent one.
+
 Respond in this exact JSON format:
 {{
+  "domain": "plain-language domain (≤8 words, no buzzwords)",
   "product_summary": "2-3 sentences: what the company builds, who their customers are, what problem they solve",
-  "tech_stack": "comma-separated list of technologies they likely use based on JD + description",
-  "pain_points": "2-3 specific technical challenges or gaps where an AI/ML engineer could add value",
+  "tech_stack": "comma-separated technologies — only those explicitly mentioned or strongly implied by the JD",
+  "pain_points": "2-3 specific technical challenges or gaps where an AI/ML engineer could add value — grounded in the JD requirements",
   "growth_stage": "startup / scaleup / enterprise",
   "key_differentiator": "what makes this company unique in their market",
-  "specific_observation": "one concrete, specific thing they're doing/building/hiring for — used to open the cold message"
+  "specific_observation": "ONE verbatim-grounded sentence from the description/JD — or empty string if none"
 }}
 
-Be factual. Only state what you can infer from the data provided."""
+Be factual. Inventing details to fill these fields is worse than empty strings."""
 
     response = model.models.generate_content(model="gemini-2.5-flash", contents=prompt)
     text = response.text.strip()
@@ -259,6 +284,7 @@ Be factual. Only state what you can infer from the data provided."""
         return json.loads(text)
     except json.JSONDecodeError:
         return {
+            "domain": "",
             "product_summary": text[:500],
             "tech_stack": "",
             "pain_points": "",
@@ -278,17 +304,28 @@ def _cache_research(company_linkedin_url: str, company_name: str,
                 cur.execute(
                     """INSERT INTO jb_company_research_cache
                            (company_linkedin_url, company_name, website,
-                            product_summary, tech_stack, pain_points, raw_company_data)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s)
+                            product_summary, tech_stack, pain_points,
+                            domain, specific_observation,
+                            growth_stage, key_differentiator,
+                            raw_company_data)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                        ON CONFLICT (company_linkedin_url) DO UPDATE SET
-                           product_summary = EXCLUDED.product_summary,
-                           tech_stack = EXCLUDED.tech_stack,
-                           pain_points = EXCLUDED.pain_points,
-                           researched_at = NOW()""",
+                           product_summary      = EXCLUDED.product_summary,
+                           tech_stack           = EXCLUDED.tech_stack,
+                           pain_points          = EXCLUDED.pain_points,
+                           domain               = EXCLUDED.domain,
+                           specific_observation = EXCLUDED.specific_observation,
+                           growth_stage         = EXCLUDED.growth_stage,
+                           key_differentiator   = EXCLUDED.key_differentiator,
+                           researched_at        = NOW()""",
                     (url, company_name, website,
                      research.get("product_summary", ""),
                      research.get("tech_stack", ""),
                      research.get("pain_points", ""),
+                     research.get("domain", ""),
+                     research.get("specific_observation", ""),
+                     research.get("growth_stage", ""),
+                     research.get("key_differentiator", ""),
                      json.dumps(raw_data)),
                 )
     finally:
@@ -410,38 +447,79 @@ def _search_people_for_company(company_name: str, company_url: str) -> list[dict
 # Candidate context — built once per run
 # ─────────────────────────────────────────────────────────────────────
 
+def _summarise_project(p: dict) -> str:
+    """One-line summary of a project: name + ≤200-char description + outcome/metric if any."""
+    name = p.get("name", "Unnamed")
+    desc = (p.get("description", "") or "")[:200]
+    extras = []
+    if p.get("outcomes"):
+        extras.append("outcomes=" + "; ".join(p["outcomes"])[:120])
+    elif p.get("outcome"):
+        extras.append(f"outcome={p['outcome']}")
+    elif p.get("status"):
+        extras.append(f"status={p['status']}")
+    stack = p.get("stack") or p.get("tech") or []
+    if stack:
+        extras.append("stack=" + ", ".join(stack[:5]))
+    domain = p.get("domain")
+    if domain:
+        extras.append(f"domain={domain}")
+    return f"- [{p.get('type', 'project')}] {name}: {desc}" + (
+        " | " + " | ".join(extras) if extras else ""
+    )
+
+
 def _build_candidate_context(kb: dict) -> dict:
-    """Extract the structured snippets used in every message — kept short and factual."""
+    """Build the full candidate brief used in every message.
+
+    Passes the FULL project + paper catalog so Gemini can pick the best
+    match for the target company — instead of always reaching for the same
+    flagship-3.
+    """
     profile = kb.get("profile", {}).get("personal", {})
     current_roles = kb.get("profile", {}).get("current_roles", [])
+    prev_roles = kb.get("profile", {}).get("previous_roles", [])
+    identity = kb.get("profile", {}).get("professional_identity", {})
     projects = kb.get("projects_and_research", {}).get("projects", [])
+    papers = kb.get("projects_and_research", {}).get("research_papers", [])
 
-    # Active production / open-source projects only
-    flagship = [
-        p for p in projects
-        if p.get("type") in ("production", "open_source")
-    ]
-
-    # Companies actively worked at (deduped)
     companies_now = []
     for r in current_roles:
         if r.get("current") and r.get("company") and r["company"] not in companies_now:
             companies_now.append(r["company"])
 
+    # Build a domain-tagged project catalogue. We DON'T pre-filter — Gemini
+    # decides which fits the target company per message.
+    catalogue_lines = [_summarise_project(p) for p in projects]
+    papers_lines = [
+        f"- {p.get('title', '')} "
+        f"({p.get('domain', '')}): "
+        f"{p.get('outcome', '') or '; '.join(p.get('outcomes', []) or [])}".strip(" -")
+        for p in papers
+    ]
+
+    freelance_volume = ""
+    for r in prev_roles:
+        if r.get("volume"):
+            freelance_volume = r["volume"]
+            break
+
     return {
         "name": profile.get("full_name", "Gowtham M"),
         "linkedin": profile.get("linkedin", "linkedin.com/in/gowtham-ai"),
         "headline": profile.get("linkedin_headline", ""),
+        "location": profile.get("location", ""),
+        "identity_core": identity.get("core", ""),
+        "identity_focus": identity.get("focus", ""),
+        "identity_orientations": identity.get("orientations", []) or [],
         "current_companies": companies_now,
         "current_roles_str": ", ".join(
             f"{r.get('title')} @ {r.get('company')}"
             for r in current_roles if r.get("current")
         ),
-        "flagship_projects": flagship[:5],
-        "mor_llm": next(
-            (p for p in projects if "MoR" in p.get("name", "")),
-            None,
-        ),
+        "freelance_volume": freelance_volume,
+        "projects_catalogue": "\n".join(catalogue_lines),
+        "research_papers_str": "\n".join(papers_lines),
     }
 
 
@@ -463,9 +541,16 @@ def _generate_cold_email(
     persona: str,
     subject_variant: str,
 ) -> dict:
-    """Generate a 4-5 line cold email.
+    """Generate a persona-tuned cold email in Gowtham's actual voice.
 
-    Returns {"subject", "body", "personalization", "pitch_summary"}.
+    Two-step reasoning happens inside one prompt:
+      1. Pick the SINGLE most relevant project for THIS company from the full
+         catalogue (not always MoR-LLM — most companies aren't hiring for LLM
+         research). Reason about domain fit.
+      2. Write the email using that project as the proof point, in a voice
+         that's confessional, obsessive, builder-first — NOT corporate.
+
+    Returns {"subject", "body", "personalization", "pitch_summary", "matched_project"}.
     """
     recipient_name = recipient.get("full_name", "")
     recipient_first = recipient_name.split()[0] if recipient_name else "there"
@@ -473,90 +558,119 @@ def _generate_cold_email(
     company = job.get("company_name", "your company")
     job_title = job.get("title", "AI Engineer")
 
-    # Per-persona personalization template hint
-    persona_hint = {
+    persona_voice = {
         "founder": (
-            "Open with a specific thing about THEIR product/stage/recent post. "
-            "Frame your project as directly relevant to what they're building."
+            "You're writing to a founder. They want to feel that you GET what they're "
+            "building, and they want to feel your obsession. Be confessional, candid, "
+            "slightly self-deprecating about non-coding things, intensely confident about "
+            "your craft. Founders trust other obsessives."
         ),
         "cto": (
-            "Open with a specific technical challenge from their JD or stack. "
-            "Reference one concrete system you built that handled the same problem."
+            "You're writing to a CTO/VP Eng. They've seen 500 cold emails. The only thing "
+            "that lands is technical precision matched to their actual problem. Name the "
+            "specific architecture / pattern / metric. Don't sell — diagnose."
         ),
         "hr": (
-            "Acknowledge the experience-gap directly without apology. Be self-aware, "
-            "not defensive. Mention you'd match better than years-of-experience suggests."
+            "You're writing to a recruiter or talent lead. Be direct about being a "
+            "non-conventional fit (younger but unusual breadth). Acknowledge the gap "
+            "without apologising for it — that reads as self-aware, not defensive."
         ),
         "other": (
-            "Open with one specific observation about the company. Reference one project "
-            "of yours that maps cleanly onto their work."
+            "Default voice — confessional, builder-first, technically precise. Open with "
+            "their specifics, not yours."
         ),
     }[persona]
 
-    flagship_str = "\n".join(
-        f"  - {p['name']}: {p.get('description', '')[:140]}"
-        for p in cand["flagship_projects"]
-    )
+    has_specific = bool((research.get("specific_observation") or "").strip())
 
-    prompt = f"""You are writing a cold email from {cand['name']} to {recipient_first} ({recipient_name}, {recipient_title}, persona={persona}) at {company}.
+    prompt = f"""You are writing a cold email FROM {cand['name']} TO {recipient_first} ({recipient_name}, {recipient_title}) at {company}.
 
-═══ THE FORMULA — FOLLOW EXACTLY ═══
-Hook    (1 line)   — make them feel seen, not sold to
-Bridge  (1 line)   — why you, why them, why now
-Proof   (1-2 lines)— one specific thing, not a list
-Ask     (1 line)   — one small yes ("20 minutes?"), not a job offer
+═══ STEP 1 — PROJECT MATCHING (reason silently, output choice in JSON) ═══
+You will pick exactly ONE project from Gowtham's catalogue that maps to {company}'s actual
+domain and problems. The matching rule:
 
-TOTAL: 4-5 lines in the body (plus greeting + sign-off). On mobile, longer = deleted.
+  - If the company is in BIOMEDICAL / HEALTHCARE → pick the medical-imaging / oncology / ECG / Alzheimer's / ocular work
+  - If TRANSPORT / INFRASTRUCTURE / GIS / SENSORS → pick the GIS coastal-flood pipeline or IoT precision agriculture work
+  - If RECRUITMENT / HR-TECH → pick AI-R (the AI Recruiter)
+  - If AGENTIC / WORKFLOW / ENTERPRISE AUTOMATION → pick the Agentic Workflow Orchestration Platform or Multimodal Visual Agent System
+  - If LLM RESEARCH / FOUNDATION-MODEL LAB → pick MoR-LLM or MoVE
+  - If RAG / KNOWLEDGE / RESEARCH SOFTWARE → pick AI Research Assistant
+  - If ANALYTICS / NL-TO-SQL → pick Data2Insights
+  - If SECURITY / SURVEILLANCE / VIDEO → pick Human Abnormal Behavior Recognition paper
+  - If VISION / FACE-ID / VLM → pick Occlusion-Aware Face Recognition or Visual Agent System
+  - Otherwise → pick the closest by stack/domain
 
-═══ ABOUT THE CANDIDATE (use these facts ONLY) ═══
-Name: {cand['name']}
-Current roles: {cand['current_roles_str']}
-Active companies (running production AI work at all of these simultaneously): {', '.join(cand['current_companies'])}
+NEVER force MoR-LLM if the company isn't doing LLM research. NEVER force the
+Agentic Orchestration Platform if it's not an agent/automation company. The
+match must be honest.
+
+═══ ABOUT THE CANDIDATE — full catalogue ═══
+Name: {cand['name']}  |  Location: {cand['location']}
+Identity: {cand['identity_core']} — {cand['identity_focus']}
+Orientations: {', '.join(cand['identity_orientations'])}
+Current roles (concurrent, all active): {cand['current_roles_str']}
+Active companies: {', '.join(cand['current_companies'])}
+Past volume: {cand['freelance_volume']} as a freelance AI researcher (March-Sep 2024)
 LinkedIn: {cand['linkedin']}
 
-Flagship projects:
-{flagship_str}
+PROJECTS — pick ONE that fits {company}:
+{cand['projects_catalogue']}
 
-Last-month / recent signal: open-sourced an implementation of Google DeepMind's Mixture-of-Recursions (MoR-LLM) architecture — recursive parameter sharing + dynamic routing.
+RESEARCH PAPERS (use only if the company is research-heavy):
+{cand['research_papers_str']}
 
 ═══ ABOUT THE COMPANY ═══
 Company: {company}
+Domain (plain language): {research.get('domain', '')}
 Product: {research.get('product_summary', '')}
-Tech stack: {research.get('tech_stack', '')}
-Pain points: {research.get('pain_points', '')}
-Specific observation to hook on: {research.get('specific_observation', '')}
+Tech stack (their stated stack): {research.get('tech_stack', '')}
+Pain points / gaps: {research.get('pain_points', '')}
+Specific observation (grounded; OPEN WITH THIS if non-empty): {research.get('specific_observation', '') or '<NONE — do NOT invent. Open with their domain/product instead.>'}
 They're hiring for: {job_title}
 
-═══ PERSONA RULES ({persona}) ═══
-{persona_hint}
+═══ STEP 2 — WRITE THE EMAIL ═══
+{persona_voice}
 
-═══ SUBJECT LINE ═══
-Variant: {subject_variant}
-A → "Re: {job_title} at {company}" (looks like a reply thread — high open rate)
-B → "MoR-LLM + {company}'s [their specific product/problem]"
-C → "A thought on {company}'s [specific product/JD detail]"
+VOICE ANCHORS — channel Gowtham's actual style:
+  - Confessional, obsessive, builder-first.
+  - Comfortable with vulnerability ("I'm not athletic, I can't sing — building software is the only thing I'm genuinely good at and obsessed with") IF and only if persona=founder. For CTO/HR, drop the personal-vulnerability line and stay technical.
+  - Concrete metrics where available ({cand['freelance_volume']}, 97.6% flood-zone prediction, 98.71% land-use segmentation, 96% ocular accuracy, 96.78% FSS antenna prediction — pull from the matched project's own outcomes).
+  - "I love what {company} is doing" is OK ONLY when paired immediately with a specific verifiable thing about them. Generic = bad. Specific = real.
 
-Pick the template for variant {subject_variant} and fill the bracket with something concrete from the research.
+STRUCTURE (looser than before — 8-14 lines is fine if every line earns its place):
+  Greeting           — "Hi {recipient_first},"
+  Hook               — open with the grounded specific_observation about {company}; if none, open with their domain/product line, NEVER with "I saw your job posting"
+  Personal angle     — (founder persona only) the confessional/obsession disclosure; (cto/hr) skip this, go to identity
+  Identity           — one sentence on who you are now: "{cand['current_roles_str']}" — but rewrite in human voice, not CV voice
+  The matched project— name it + 1-sentence description + concrete outcome/metric + WHY IT MAPS to {company}'s problem (this is the key line — the bridge)
+  Strengths bullet   — 2-3 short bullets (optional but encouraged for founder persona): each ≤8 words, specific
+  Ask                — humble, lower-stakes: "Even 10 minutes would mean a lot" or "If you have room for a 15-min chat"
+  Sign-off           — "— {cand['name']}\\nlinkedin.com/in/gowtham-ai"
 
-═══ HARD RULES ═══
-- Body length: 4-5 short lines. NEVER more.
-- Tone: two engineers talking. Direct. Zero corporate fluff.
+═══ HARD BANS ═══
 - NO "I'm writing to express interest"
 - NO "I saw your job posting"
-- NO listing all your skills
-- NO generic flattery
-- The Bridge line must reference a SPECIFIC thing about their product, not just praise
-- The Proof line must cite ONE concrete system + a metric or a specific architecture
-- The Ask must be small: "20 minutes?" or "worth a quick chat?"
-- Sign-off: "— {cand['name']}\\n{cand['linkedin']}"
+- NO "explore potential synergy", "synergize", "align", "leverage" (corporate fluff)
+- NO listing ALL your skills — only those tied to the matched project
+- NO inventing facts about {company}. If specific_observation is empty above, you have nothing to cite — say so by leading with their domain or product line, never make up a "deep dive into X"
+- NO forcing MoR-LLM if it doesn't match the domain
+
+═══ SUBJECT LINE (variant {subject_variant}) ═══
+A → "Re: {job_title} at {company}"  (looks like a reply thread)
+B → "{{matched_project_short_name}} + {company}'s {{specific_thing}}"   (e.g. "GIS pipeline + Doppelmayr's terrain modelling")
+C → "A thought on {company}'s {{specific_thing_from_research}}"
+
+Fill the {{brackets}} from the matched project and the research. Be concrete.
 
 ═══ OUTPUT ═══
-Return EXACTLY this JSON:
+Return EXACTLY this JSON (no markdown fences):
 {{
+  "matched_project": "the EXACT name of the project from the catalogue you chose",
+  "match_reasoning": "one sentence on WHY this project fits {company}",
   "subject": "the subject line per variant {subject_variant}",
-  "body": "Hi {recipient_first},\\n\\n[hook line]\\n\\n[bridge line]\\n\\n[proof, 1-2 lines]\\n\\n[ask line]\\n\\n— {cand['name']}\\n{cand['linkedin']}",
-  "personalization": "the single observation/idea this email pivots on (one sentence)",
-  "pitch_summary": "one-sentence summary of the unique value proposition"
+  "body": "the full email body, plain text, \\n for line breaks, starting with 'Hi {recipient_first},' and ending with the signoff",
+  "personalization": "the single grounded observation this email opens with (or '<none>' if there was no specific_observation)",
+  "pitch_summary": "one-sentence summary of the unique value proposition (≤25 words)"
 }}"""
 
     response = model.models.generate_content(model="gemini-2.5-flash", contents=prompt)
@@ -566,11 +680,16 @@ Return EXACTLY this JSON:
         if text.startswith("```"):
             text = text.split("\n", 1)[1].rsplit("```", 1)[0]
         out = json.loads(text)
+        # Defensive: ensure required keys exist
+        out.setdefault("matched_project", "")
+        out.setdefault("personalization", "")
+        out.setdefault("pitch_summary", "")
         return out
     except json.JSONDecodeError:
         return {
             "subject": f"A thought on {company}",
             "body": text,
+            "matched_project": "",
             "personalization": "auto-generated (parse-failed)",
             "pitch_summary": "auto-generated pitch",
         }
@@ -588,7 +707,13 @@ def _generate_linkedin_note(
     recipient: dict,
     persona: str,
 ) -> dict:
-    """Generate a ≤300-char LinkedIn connection note. Returns {note_text, personalization, pitch_summary}."""
+    """Generate a ≤300-char LinkedIn connection note.
+
+    Matches a project to the company's domain (NOT always MoR-LLM) and
+    compresses to fit under LinkedIn's 300-char limit.
+
+    Returns {note_text, personalization, pitch_summary, matched_project}.
+    """
     recipient_name = recipient.get("full_name", "")
     recipient_first = recipient_name.split()[0] if recipient_name else ""
     company = job.get("company_name", "")
@@ -600,30 +725,43 @@ def _generate_linkedin_note(
         "other":   "Open with their company. Pitch one matching project.",
     }[persona]
 
-    prompt = f"""Write a LinkedIn connection note from {cand['name']} to {recipient_first or '[name]'} at {company}.
+    has_specific = bool((research.get("specific_observation") or "").strip())
+
+    prompt = f"""Write a LinkedIn connection note from {cand['name']} to {recipient_first or 'them'} at {company}.
 
 ═══ HARD CONSTRAINT ═══
 ≤300 characters TOTAL. LinkedIn cuts off at 300. Count carefully.
 
+═══ PROJECT MATCHING — pick ONE that fits {company}'s domain ═══
+Same matching rule as the email path. Pick the project whose domain overlaps with
+the company's. NEVER force MoR-LLM unless the company is doing LLM research.
+
+  - Biomedical/healthcare → ECG digitizer / Alzheimer's framework / HyperFusionNet / Retinal segmentation
+  - Transport/GIS/sensors → GIS coastal-flood pipeline / Precision Agriculture IoT
+  - Recruitment/HR-tech → AI-R (the AI Recruiter)
+  - Agents/workflow automation → Agentic Workflow Orchestration Platform / Multimodal Visual Agent System
+  - LLM research labs → MoR-LLM / MoVE
+  - RAG/knowledge → AI Research Assistant
+  - Vision/security → Human Abnormal Behavior Recognition / Occlusion-Aware Face Recognition
+  - Analytics/NL-to-SQL → Data2Insights
+
 ═══ FORMULA ═══
-Line 1: Their name + ONE specific observation about THEIR company
-Line 2: Your strongest credibility signal (current + active + concrete)
-Line 3: The smallest possible ask ("Worth a quick chat?")
+Line 1: Their name + ONE grounded observation about THEIR company (or their domain if no specific_observation)
+Line 2: Your strongest credibility signal tied to the MATCHED project — concrete metric or system name
+Line 3: Smallest possible ask ("Worth a quick chat?" or "Open to 10 min?")
 
-═══ TEMPLATE (copy this shape, fill from research) ═══
-"{recipient_first or '[name]'}, saw {company} is building [SPECIFIC THING FROM RESEARCH].
-I open-sourced a DeepMind architecture last month while running 3 production AI systems
-({', '.join(cand['current_companies'][:3])}). Worth a quick chat?"
+═══ CANDIDATE FACTS ═══
+Name: {cand['name']}
+Active companies (concurrent): {', '.join(cand['current_companies'])}
+Past volume: {cand['freelance_volume']}
 
-═══ FACTS YOU CAN USE ═══
-Candidate name: {cand['name']}
-Active companies (running production work simultaneously): {', '.join(cand['current_companies'])}
-Recent signal: open-sourced Google DeepMind's Mixture-of-Recursions (MoR-LLM) architecture last month
-Flagship: {cand['flagship_projects'][0]['name'] if cand['flagship_projects'] else ''}
+PROJECTS to choose from (pick the one that fits {company}):
+{cand['projects_catalogue']}
 
 ═══ COMPANY RESEARCH ═══
+Domain: {research.get('domain', '')}
 Product: {research.get('product_summary', '')[:300]}
-Specific observation: {research.get('specific_observation', '')}
+Specific observation (GROUNDED — use verbatim if non-empty): {research.get('specific_observation', '') or '<NONE — open with their domain or product, never invent>'}
 Pain points: {research.get('pain_points', '')[:200]}
 
 ═══ PERSONA ({persona}) ═══
@@ -632,14 +770,16 @@ Pain points: {research.get('pain_points', '')[:200]}
 ═══ HARD RULES ═══
 - Exactly ≤300 chars. Count.
 - Open with THEM, not you.
-- "Last month" or "currently" — signal active, not historical
-- ONE concrete metric/system, not a list
+- ONE concrete metric/system tied to the matched project — not a list
+- If specific_observation is empty above, lead with their domain in plain language — NEVER invent a "deep dive into X"
 - End with the smallest ask
+- No corporate words ("synergy", "align", "leverage")
 
 Return EXACTLY this JSON:
 {{
+  "matched_project": "exact name of the project chosen",
   "note_text": "the connection note (≤300 chars)",
-  "personalization": "the specific observation about them this note opens with",
+  "personalization": "the specific observation about them this note opens with (or 'domain-only' if no specific observation existed)",
   "pitch_summary": "one-sentence value proposition"
 }}"""
 
@@ -650,15 +790,21 @@ Return EXACTLY this JSON:
         if text.startswith("```"):
             text = text.split("\n", 1)[1].rsplit("```", 1)[0]
         out = json.loads(text)
-        # Enforce 300-char cap defensively
         if len(out.get("note_text", "")) > 300:
             out["note_text"] = out["note_text"][:297].rstrip() + "..."
+        out.setdefault("matched_project", "")
         return out
     except json.JSONDecodeError:
-        fallback = f"{recipient_first or 'Hi'}, saw {company} is hiring. Currently running production AI at {', '.join(cand['current_companies'][:2])} + open-sourced DeepMind's MoR architecture last month. Worth a quick chat?"
+        domain = research.get("domain", "your space")
+        fallback = (
+            f"{recipient_first or 'Hi'}, saw {company} works in {domain}. "
+            f"I'm an AI engineer ({cand['freelance_volume']}) currently shipping production "
+            f"systems at {', '.join(cand['current_companies'][:2])}. Worth a quick chat?"
+        )
         return {
+            "matched_project": "",
             "note_text": fallback[:300],
-            "personalization": f"hiring at {company}",
+            "personalization": "domain-only fallback",
             "pitch_summary": "auto-fallback note",
         }
 
@@ -1000,6 +1146,7 @@ def run_outreach(
                 persona, subject_variant,
             )
             print(f"  📝 Subject: {pitch['subject']}")
+            print(f"  🎯 Matched project: {pitch.get('matched_project', '<none>')}")
             print(f"  💡 Pitch: {pitch.get('pitch_summary', '')}")
 
             if dry_run:
@@ -1042,6 +1189,7 @@ def run_outreach(
                 "recipient_title": chosen_email_person.get("current_position"),
                 "persona": persona, "email": chosen_email,
                 "subject": pitch["subject"],
+                "matched_project": pitch.get("matched_project"),
                 "pitch_summary": pitch.get("pitch_summary"),
                 "status": status, "outreach_status": outreach_status,
             })
@@ -1064,6 +1212,7 @@ def run_outreach(
                 model, cand, job, research, chosen_linkedin_person, persona,
             )
             char_count = len(note.get("note_text", ""))
+            print(f"  🎯 Matched project: {note.get('matched_project', '<none>')}")
             print(f"  📝 Note ({char_count} chars): {note['note_text']}")
 
             _log_linkedin_note(
@@ -1084,6 +1233,7 @@ def run_outreach(
                 "recipient_title": chosen_linkedin_person.get("current_position"),
                 "persona": persona,
                 "linkedin_url": li_url,
+                "matched_project": note.get("matched_project"),
                 "note_text": note["note_text"],
                 "char_count": char_count,
                 "status": "dry_run" if dry_run else "note_logged",

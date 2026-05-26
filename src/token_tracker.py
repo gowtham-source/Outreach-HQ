@@ -41,40 +41,79 @@ logger = logging.getLogger(__name__)
 
 
 # ─────────────────────────────────────────────────────────────────────
-# Pricing (USD per 1M tokens) — Google Gemini, updated 2026-05.
-# Source: https://ai.google.dev/gemini-api/docs/pricing
-# Add new models here when you start using them; unknown models cost 0.
+# Pricing (USD per 1M tokens) — Google Gemini, verified 2026-05 against
+# https://ai.google.dev/gemini-api/docs/pricing
+#
+# Models that bill differently above 200k input tokens use "input_long"
+# and "output_long" keys. compute_cost() picks the right tier based on
+# the actual input_tokens value.
+#
+# Audio input is billed separately on some Flash models — captured in
+# "input_audio" but only used when caller passes input_audio_tokens.
+# (We don't differentiate today; the standard input rate is used.)
+#
+# Add new models here when you start using them; unknown models cost 0
+# (you'll still see them logged in jb_token_usage, just with cost=0).
 # ─────────────────────────────────────────────────────────────────────
 
 PRICING: dict[str, dict[str, float]] = {
-    "gemini-2.5-flash-lite": {"input": 0.10,  "output": 0.40},
-    "gemini-2.5-flash":      {"input": 0.30,  "output": 2.50},
-    "gemini-2.5-pro":        {"input": 1.25,  "output": 10.00},
-    "gemini-3.1-flash-lite": {"input": 0.15,  "output": 0.60},
-    "gemini-3.1-flash":      {"input": 0.30,  "output": 2.50},
-    "gemini-3-pro":          {"input": 2.00,  "output": 12.00},
+    # ── 2.5 family — standard rates ────────────────────────────────
+    "gemini-2.5-flash-lite": {"input": 0.10, "output":  0.40},
+    "gemini-2.5-flash":      {"input": 0.30, "output":  2.50},
+    "gemini-2.5-pro": {
+        # Tiered: ≤200k input tokens, then a bump.
+        "input":       1.25, "output":       10.00,
+        "input_long":  2.50, "output_long":  15.00,
+        "long_threshold": 200_000,
+    },
+
+    # ── 3.x family ─────────────────────────────────────────────────
+    "gemini-3.1-flash-lite": {"input": 0.25, "output":  1.50},
+    "gemini-3.5-flash":      {"input": 1.50, "output":  9.00},
+    "gemini-3.1-pro-preview": {
+        "input":       2.00, "output":       12.00,
+        "input_long":  4.00, "output_long":  18.00,
+        "long_threshold": 200_000,
+    },
+    # Common aliases agents in this repo may emit
+    "gemini-3-pro":          {"input": 2.00, "output": 12.00,
+                              "input_long": 4.00, "output_long": 18.00,
+                              "long_threshold": 200_000},
+    "gemini-3.1-flash":      {"input": 1.50, "output":  9.00},
+
+    # ── Legacy 1.5 family (kept for jobs scored before the migration) ──
     "gemini-1.5-flash":      {"input": 0.075, "output": 0.30},
     "gemini-1.5-pro":        {"input": 1.25,  "output": 5.00},
-    # Gemma open models — free tier, $0 unless self-hosted
+
+    # ── Gemma open models — free on the API ────────────────────────
     "gemma-3-27b-it":        {"input": 0.0,   "output": 0.0},
     "gemma-4-26b-a4b-it":    {"input": 0.0,   "output": 0.0},
 }
 
 
 def compute_cost(model: str, input_tokens: int, output_tokens: int) -> float:
-    """Cost in USD for one call."""
+    """Cost in USD for one call. Handles the >200k context-window bump on
+    Pro models (Gemini 2.5 Pro, Gemini 3.x Pro)."""
     rates = PRICING.get(model)
     if not rates:
-        # Try prefix match (e.g. 'gemini-2.5-flash-lite-001' → 'gemini-2.5-flash-lite')
+        # Prefix match (e.g. 'gemini-2.5-flash-lite-001' → known base)
         for known, r in PRICING.items():
             if model.startswith(known):
                 rates = r
                 break
     if not rates:
         return 0.0
+
+    threshold = rates.get("long_threshold")
+    if threshold and input_tokens > threshold:
+        in_rate  = rates.get("input_long",  rates["input"])
+        out_rate = rates.get("output_long", rates["output"])
+    else:
+        in_rate  = rates["input"]
+        out_rate = rates["output"]
     return (
-        (input_tokens  / 1_000_000) * rates["input"]
-        + (output_tokens / 1_000_000) * rates["output"]
+        (input_tokens  / 1_000_000) * in_rate
+        + (output_tokens / 1_000_000) * out_rate
     )
 
 

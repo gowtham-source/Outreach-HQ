@@ -1,0 +1,67 @@
+{
+  "work_experience": [
+    {
+      "company": "Hiringday.ai",
+      "roles": [
+        { "title": "AI Engineer", "start": "2025-03", "end": null },
+        { "title": "Senior AI Engineer", "start": "2025-08", "end": null }
+      ],
+      "key_project": {
+        "name": "AI-R — The AI Recruiter",
+        "description": "Full recruitment automation platform",
+        "features": [
+          "Job posting automation",
+          "Candidate screening",
+          "AI chatbot pre-screening",
+          "AI-invigilated assessments",
+          "AI-enabled interviews",
+          "Candidate evaluation workflows"
+        ],
+        "tech_stack": ["Flask APIs", "Next.js frontend", "AI chatbot systems", "Backend AI orchestration", "Production AI deployment"],
+        "scale_notes": "Multi-user production deployment with concurrent user support"
+      }
+    },
+    {
+      "company": "ABEX",
+      "roles": [
+        { "title": "Gen AI Developer", "start": "2024-10", "end": null },
+        { "title": "Senior Gen AI Developer", "start": "2025-08", "end": null }
+      ],
+      "focus": [
+        "GenAI systems",
+        "AI deployment systems",
+        "Backend AI engineering",
+        "Production AI integrations",
+        "LLM deployment workflows"
+      ],
+      "tech": ["LangChain", "Gemini", "AI backend engineering", "Production deployments", "Cloud-based AI systems"]
+    },
+    {
+      "company": "Freelance",
+      "role": "AI Researcher",
+      "duration": "2024-03 to 2024-09",
+      "volume": "600+ projects",
+      "domains": [
+        "Medical imaging",
+        "ASR",
+        "Precision agriculture",
+        "Computer vision",
+        "Biomedical AI",
+        "IoT",
+        "Segmentation systems",
+        "LLM systems",
+        "Classification systems",
+        "Optimization-integrated AI architectures"
+      ],
+      "deliverables": [
+        "Research paper writing",
+        "Architecture design",
+        "Dataset analysis",
+        "Experimental methodologies",
+        "Novel model proposals",
+        "Diagram generation",
+        "Accuracy optimization"
+      ]
+    }
+  ]
+}

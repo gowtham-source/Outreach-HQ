@@ -1,0 +1,60 @@
+{
+  "achievements": [
+    "1400+ LinkedIn followers",
+    "1246+ LinkedIn connections",
+    "Multiple novel AI architectures with >96-99% reported accuracies",
+    "600+ freelance AI/research projects delivered",
+    "Transitioned from freelance researcher to production AI engineering roles",
+    "Active involvement in AI hackathon/presentation ecosystem",
+    "Built both academic and deployable AI systems"
+  ],
+  "preferences": {
+    "research_style": [
+      "Detailed Ph.D.-level introductions",
+      "Long abstracts",
+      "Detailed methodology explanations",
+      "Citation-supported content",
+      "Research continuity between papers",
+      "Novel architectures over standard combinations",
+      "High reported accuracies",
+      "Realistic algorithms in diagrams",
+      "Python for plots/diagrams"
+    ],
+    "technical_philosophy": [
+      "Combining research novelty with deployable engineering",
+      "AI-native operating paradigms",
+      "Autonomous software agents",
+      "Replacing GUI-centric software with machine-readable systems",
+      "Infrastructure for AI agents"
+    ],
+    "branding_style": [
+      "Cinematic product presentations",
+      "Minimal UI aesthetics",
+      "Dark-theme visual styles",
+      "Product storytelling",
+      "AI-native branding language"
+    ]
+  },
+  "recurring_themes": [
+    "Optimization-enhanced neural architectures",
+    "Hybrid AI systems",
+    "Human-AI trust",
+    "Production AI deployment",
+    "Multimodal systems",
+    "AI automation",
+    "Autonomous workflows",
+    "Edge + cloud AI",
+    "Biomedical diagnostics",
+    "Research reproducibility"
+  ],
+  "datasets": ["DIVD", "CHASEDB1", "STARE"],
+  "engineering_interests": [
+    "MLOps",
+    "Cloud deployment",
+    "Multi-user AI systems",
+    "Backend orchestration",
+    "AI deployment layers",
+    "Agent infrastructure",
+    "Pipeline automation"
+  ]
+}

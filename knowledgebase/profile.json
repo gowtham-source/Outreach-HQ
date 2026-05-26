@@ -1,0 +1,68 @@
+{
+  "personal": {
+    "full_name": "Gowtham M",
+    "linkedin": "linkedin.com/in/gowtham-ai",
+    "linkedin_headline": "AI Researcher & Senior AI Engineer | Generative AI • Deep Learning • Machine Learning | Advancing Research to Real-World Impact",
+    "location": "Chennai",
+    "languages": [
+      { "language": "English", "proficiency": "Professional" },
+      { "language": "Tamil", "proficiency": "Native" }
+    ]
+  },
+  "current_roles": [
+    {
+      "title": "Senior AI Engineer",
+      "company": "Hiringday.ai",
+      "start": "2025-08",
+      "current": true
+    },
+    {
+      "title": "AI Engineer",
+      "company": "Hiringday.ai",
+      "start": "2025-03",
+      "current": true
+    },
+    {
+      "title": "Senior Gen AI Developer",
+      "company": "ABEX",
+      "start": "2025-08",
+      "current": true
+    },
+    {
+      "title": "Gen AI Developer",
+      "company": "ABEX",
+      "start": "2024-10",
+      "current": true
+    }
+  ],
+  "previous_roles": [
+    {
+      "title": "Freelance AI Researcher",
+      "start": "2024-03",
+      "end": "2024-09",
+      "highlights": ["600+ academic and applied AI projects delivered"]
+    }
+  ],
+  "education": [
+    {
+      "degree": "B.Tech in Artificial Intelligence & Data Science",
+      "institution": "Prathyusha Engineering College",
+      "duration": "2020-2024"
+    }
+  ],
+  "professional_identity": {
+    "core": "Deep learning researcher and AI backend engineer",
+    "focus": "Bridging academic AI research with deployable production systems",
+    "orientations": [
+      "GenAI systems engineering",
+      "LLM agents",
+      "Biomedical AI",
+      "HR tech automation",
+      "GIS systems",
+      "ASR",
+      "Multimodal systems",
+      "Autonomous workflows"
+    ],
+    "strength": "Works across both research and deployment layers"
+  }
+}

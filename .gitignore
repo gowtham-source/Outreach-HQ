@@ -1,0 +1,36 @@
+# Environment / secrets
+.env
+.env.*
+!.env.example
+.secrets/
+**/cookies.json
+**/credentials.json
+**/token.json
+
+# Python
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+venv/
+.python-version
+
+# Runtime outputs
+data/
+resumes/*.pdf
+resumes/*.typ
+application_results.json
+
+# Logs
+*.log
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# CommandCode artifacts
+.commandcode/

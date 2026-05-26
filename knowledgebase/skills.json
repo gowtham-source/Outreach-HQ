@@ -1,0 +1,166 @@
+{
+  "programming_languages": {
+    "Python": "advanced",
+    "JavaScript": "intermediate",
+    "TypeScript": "intermediate",
+    "SQL": "intermediate",
+    "HTML_CSS": "intermediate"
+  },
+  "deep_learning_frameworks": {
+    "general": ["PyTorch", "TensorFlow/Keras"],
+    "architectures": [
+      "CNN",
+      "RNN",
+      "GRU",
+      "LSTM",
+      "ConvLSTM",
+      "Transformer Encoders",
+      "CRNN",
+      "DenseNet",
+      "LadderNet",
+      "Modified LadderNet",
+      "Multi-LadderNet",
+      "ShuffleNetV2",
+      "AMSNet",
+      "Residual Networks",
+      "ResNet",
+      "U-Net",
+      "3D Residual Attention Networks",
+      "AA-RDnet",
+      "Hybrid Conv-Transformer",
+      "CNN-GNN Hybrid",
+      "KAN (Kolmogorov-Arnold Networks)",
+      "Mask R-CNN",
+      "Conditional GAN",
+      "RoBERTa",
+      "AKRC",
+      "Mixture-of-Recursions (MoR)",
+      "MoE (Mixture of Experts)",
+      "GNNs (Graph Neural Networks)",
+      "Custom optimization-integrated neural architectures"
+    ]
+  },
+  "optimization_algorithms": [
+    "EGOA (Enhanced Golf Optimization Algorithm)",
+    "EWWPA (Enhanced Waterwheel Plant Algorithm)",
+    "ILEA (Improved Lotus Effect Optimization Algorithm)",
+    "RPO (Red Piranha Optimization)",
+    "AM-PSO (Adaptive Momentum Particle Swarm Optimization)"
+  ],
+  "llm_genai": {
+    "frameworks": ["LangChain", "HuggingFace"],
+    "integrations": ["Gemini", "Gemini Live"],
+    "models_worked_with": ["GPT-4", "Claude", "Llama", "Llama 3", "Gemini", "TinyLlama"],
+    "competencies": [
+      "Conversational AI systems",
+      "Trust analysis for conversational agents",
+      "LLM benchmarking",
+      "Multi-LLM comparative systems",
+      "Human-in-the-loop evaluation",
+      "RAG systems",
+      "Autonomous agents",
+      "Agent orchestration",
+      "Multi-agent infrastructure",
+      "AI-native interfaces",
+      "Visual agents",
+      "AI browser automation",
+      "AI recruitment systems",
+      "AI-powered interviewing",
+      "AI invigilation",
+      "Latency-aware conversational systems",
+      "Engagement-aware evaluation",
+      "Token-aware systems",
+      "Orchestration layers",
+      "Deployment pipelines",
+      "Synthetic + human mixed datasets",
+      "FlashAttention-based inference optimization",
+      "FSDP distributed training",
+      "Set-of-Mark (SoM) prompting",
+      "Episodic trajectory memory",
+      "Context-engineering workflows",
+      "Tool-calling agents",
+      "Architecture generation via multi-agent reasoning",
+      "Semantic document indexing",
+      "Auto literature survey"
+    ]
+  },
+  "computer_vision": [
+    "Image segmentation",
+    "Retinal vessel segmentation",
+    "Ocular disease classification",
+    "Face recognition under occlusion",
+    "Video anomaly detection",
+    "Human abnormal behavior recognition",
+    "Medical imaging analysis",
+    "Biomedical diagnostics",
+    "Remote sensing",
+    "Precision agriculture vision",
+    "FSS antenna pattern analysis (CNN + GNN)",
+    "Multi-scale feature extraction",
+    "Morphological operations",
+    "Otsu thresholding",
+    "Circular Hough Transform",
+    "GeoSpatial SAM",
+    "UI parsing / screen understanding (OmniParser)",
+    "Set-of-Mark (SoM) visual prompting",
+    "ECG waveform digitization",
+    "Aerial imagery analysis (flood prediction, land use)"
+  ],
+  "speech_audio": [
+    "ASR (Automatic Speech Recognition)",
+    "Multilingual ASR",
+    "MelSpectrogram-based systems",
+    "CNN-RNN speech systems",
+    "Transformer-enhanced ASR",
+    "Attention-based ASR",
+    "CRNN + GRU architectures"
+  ],
+  "backend_engineering": {
+    "frameworks": ["Flask", "FastAPI"],
+    "competencies": [
+      "API development",
+      "AI backend engineering",
+      "Production AI deployment",
+      "Multi-user AI application deployment",
+      "AI system integration",
+      "Backend orchestration",
+      "Asynchronous execution engines",
+      "Multi-tenant platform architecture",
+      "Execution tracing and retries"
+    ]
+  },
+  "frontend": {
+    "frameworks": ["Next.js", "VueJS"],
+    "competencies": ["Landing page development", "Frontend/backend integrated AI apps"]
+  },
+  "infra_devops": [
+    "MLOps",
+    "Cloud deployment",
+    "AI deployment pipelines",
+    "Multi-user deployment scaling",
+    "Production readiness engineering",
+    "AI infrastructure systems",
+    "Pipeline deployment systems",
+    "FSDP distributed training",
+    "Vector DB integration"
+  ],
+  "data_and_datasets": {
+    "datasets_worked_with": [
+      "TinyStories",
+      "WikiText",
+      "C4",
+      "RedPajama",
+      "CommonPile",
+      "OpenWebText",
+      "CHASEDB1",
+      "STARE",
+      "DIVD",
+      "NCCR aerial imagery"
+    ],
+    "data_tools": ["PyPDF", "HuggingFace Datasets", "Tokenizers"]
+  },
+  "cloud": {
+    "platforms": ["GCP"],
+    "competencies": ["Cloud AI deployment workflows", "Pipeline orchestration on cloud"]
+  }
+}

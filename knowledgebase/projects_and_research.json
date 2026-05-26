@@ -1,0 +1,228 @@
+{
+  "projects": [
+    {
+      "name": "AI-R — The AI Recruiter",
+      "type": "production",
+      "description": "AI-powered recruitment automation platform automating the full HR hiring pipeline",
+      "features": [
+        "AI chatbot screening",
+        "Automated candidate interaction",
+        "AI interviews",
+        "AI invigilation",
+        "Workflow automation"
+      ],
+      "stack": ["Flask", "Next.js", "AI chatbot backend"],
+      "status": "Productionization phase"
+    },
+    {
+      "name": "Visual Agents Concept",
+      "type": "concept",
+      "description": "AI agents that operate computers visually and autonomously",
+      "themes": [
+        "Agent-first software",
+        "AI-native interfaces",
+        "Machine-readable software",
+        "Replacing human-centric UI paradigms",
+        "Visual workflows",
+        "Autonomous interaction systems"
+      ],
+      "architecture_direction": [
+        "AI cursor systems",
+        "Workflow orchestration",
+        "Multi-app interaction",
+        "Autonomous computer operations"
+      ],
+      "status": "Concept/presentation stage"
+    },
+    {
+      "name": "Conversational Trust Evaluation Framework",
+      "type": "research",
+      "title": "Assessing Trust in Conversational Agents through Sentiment, Emotion, Response Quality, Latency, and Engagement - A Mixed Synthetic and Human-Intervened Dataset Study",
+      "description": "Trust evaluation framework for conversational AI systems",
+      "dataset": { "conversations": 3909, "turns": 26329 },
+      "models": ["GPT-4", "Claude", "Llama", "Gemini"],
+      "dimensions": ["Sentiment", "Emotion", "Latency", "Engagement", "Response quality"],
+      "outcome": ["Trust optimization insights", "Reproducibility analysis"],
+      "tech": ["Transformers", "LSTM", "FlashAttention", "Evaluation Pipelines"]
+    },
+    {
+      "name": "MoR-LLM — Mixture-of-Recursions Language Model",
+      "type": "open_source",
+      "description": "Open-source implementation of Google DeepMind's MoR architecture (arXiv:2507.10524): recursive parameter sharing + dynamic routing (Expert-Choice / Token-Choice) so each token chooses its own recursion depth",
+      "features": [
+        "Llama-style transformer backbone with 4 parameter-sharing strategies",
+        "Memory-optimized KV cache for variable recursion depths",
+        "FSDP-ready distributed training",
+        "YAML configs spanning SLM to LLM scale"
+      ],
+      "datasets": ["TinyStories", "WikiText", "C4", "RedPajama", "CommonPile"],
+      "roadmap": ["RLHF", "SwiGLU", "Quantization", "Multimodal extensions"],
+      "stack": ["PyTorch", "FSDP", "HuggingFace", "Tokenizers"],
+      "status": "July 2025"
+    },
+    {
+      "name": "Modular Vector Engine (MoVE)",
+      "type": "experimental",
+      "description": "Experimental modular transformer alternative decomposing Llama-style architectures into independently trainable components for embeddings, positional encoding, attention approximation, and expert feedforward routing",
+      "features": [
+        "Graph-based attention approximation",
+        "MoE-style FFN specialization",
+        "Vector-space alignment against TinyLlama activations using cosine similarity evaluation",
+        "Modular experimentation framework for independent training, evaluation, and deployment"
+      ],
+      "stack": ["PyTorch", "MoE", "GNNs", "TinyLlama", "OpenWebText"],
+      "status": "August 2025"
+    },
+    {
+      "name": "Multimodal Visual Agent System",
+      "type": "production",
+      "description": "Multi-agent computer-use framework integrating UI parsing, vision-language models, Set-of-Mark (SoM) prompting, and real-time voice interaction for autonomous GUI-level task execution",
+      "features": [
+        "OmniParser-based screen understanding",
+        "Lightweight fine-tuned Llama models",
+        "Intent classification",
+        "Gemini Live voice pipelines for latency-sensitive agent orchestration",
+        "Episodic trajectory memory and context-engineering workflows",
+        "Reusable action planning across recurring interface interactions"
+      ],
+      "stack": ["OmniParser", "VLMs", "Gemini Live", "Llama 3", "Multi-Agent Systems"],
+      "status": "October 2025"
+    },
+    {
+      "name": "Agentic Workflow Orchestration Platform",
+      "type": "production",
+      "description": "Multi-tenant platform integrating LLM agents, tool-calling, contextual memory, and multimodal task execution for enterprise automation",
+      "features": [
+        "Asynchronous execution engine with execution tracing",
+        "Retries and API orchestration",
+        "Pluggable retrieval",
+        "Research-style tooling for non-engineers to compose agent pipelines"
+      ],
+      "stack": ["FastAPI", "Async", "Vector DB", "LLM Agents"],
+      "status": "December 2025"
+    },
+    {
+      "name": "AI Research Assistant — RAG Infrastructure",
+      "type": "production",
+      "description": "Modular research-assistance platform integrating retrieval-augmented generation, semantic document indexing, multi-source reference retrieval, paraphrasing, auto literature survey, and contextual querying for long-context scientific workflows",
+      "features": [
+        "RAG with semantic document indexing",
+        "Multi-source reference retrieval",
+        "Auto literature survey",
+        "Paraphrasing and contextual querying",
+        "Long-context scientific workflows"
+      ],
+      "stack": ["LangChain", "Gemini 1.5", "PyPDF", "VueJS", "Flask"],
+      "status": "January 2024"
+    },
+    {
+      "name": "Agentic Architecture Generation System",
+      "type": "research",
+      "description": "Agentic architecture-generation framework producing high-level AI research architectures through coordinated multi-agent reasoning and automated design exploration workflows",
+      "features": [
+        "Structured prompting for architecture generation",
+        "Iterative architecture refinement",
+        "Multimodal reasoning pipelines",
+        "Reusable orchestration flows for rapid generation and evaluation of novel model topologies"
+      ],
+      "stack": ["LLM Agents", "Workflow Orchestration", "Architecture Generation"],
+      "status": "September 2025"
+    },
+    {
+      "name": "Data2Insights — Dataset-Grounded NL Analytics",
+      "type": "production",
+      "description": "Natural-language analytics infrastructure over structured datasets with citation-linked, context-aware responses and embedding-based column/row retrieval",
+      "stack": ["VueJS", "Flask", "LangChain"],
+      "status": "May 2023"
+    },
+    {
+      "name": "Real-Time GIS — Coastal Flood Prediction & Land Use Segmentation",
+      "type": "production",
+      "description": "Training + inference pipeline for NCCR aerial imagery: 97.6% flood-zone prediction, 98.71% land-use segmentation",
+      "stack": ["ResNet", "Multi-LadderNet", "U-Net", "GeoSpatial SAM"],
+      "outcomes": ["97.6% flood-zone prediction", "98.71% land-use segmentation"],
+      "status": "June 2023"
+    },
+    {
+      "name": "ECG Auto-Digitizer & Disease Classification",
+      "type": "production",
+      "description": "Deep-learning system converting paper ECG waveforms into digital signals; classifies 49 super-classes and 82 sub-classes of cardiac conditions",
+      "partner": "Apollo Hospital",
+      "status": "May 2024"
+    }
+  ],
+  "research_papers": [
+    {
+      "title": "Human Abnormal Behavior Recognition",
+      "domain": "Video anomaly detection",
+      "architecture": "Adaptive 3D Residual Attention Network + GRU",
+      "focus": "Accurate recognition of abnormal human behaviors in video sequences"
+    },
+    {
+      "title": "Precision Agriculture Optimization",
+      "domain": "Precision agriculture + IoT",
+      "technologies": ["IoT sensors", "RoBERTa", "Remote sensing"],
+      "goal": "Real-time soil health monitoring and agriculture optimization",
+      "outcomes": ["99.84% crop recommendation accuracy", "30% prediction improvement over traditional methods"]
+    },
+    {
+      "title": "Alzheimer's Disease Detection Framework",
+      "domain": "Biomedical imaging / AD detection",
+      "architecture": ["KAN (Kolmogorov-Arnold Networks)", "Mask R-CNN", "RPO (Red Piranha Optimization)"],
+      "goal": "Early detection and longitudinal monitoring of Alzheimer's disease"
+    },
+    {
+      "title": "Occlusion-Aware Face Recognition",
+      "architecture": ["Conditional GAN", "AA-RDnet", "ILEA"],
+      "goal": "Robust face recognition under occlusion"
+    },
+    {
+      "title": "Multiple Ocular Disease Classification",
+      "architecture": ["AMSNet", "EWWPA"],
+      "techniques": ["Otsu thresholding", "Circular Hough transform", "Morphological operations"],
+      "outcome": "96% accuracy"
+    },
+    {
+      "title": "Hybrid CNN-GNN Framework for FSS Antennas",
+      "domain": "Frequency Selective Surface antenna optimization",
+      "architecture": ["CNN", "GNN"],
+      "goal": "Predict optimal FSS designs",
+      "outcome": "96.78% accuracy"
+    },
+    {
+      "title": "ASR Research — Hybrid Conv-Trans Framework",
+      "proposed_title": "A Novel Hybrid Conv-Trans Framework with Attention Mechanism for Enhanced Multilingual Automatic Speech Recognition",
+      "architecture": ["CNN feature extraction", "Transformer Encoder", "Attention mechanisms"],
+      "prior_models": ["Decoder-based CNN", "CNN + RNN", "CRNN with GRU", "Clustered MelSpectrogram CNN"]
+    },
+    {
+      "title": "Adaptive Image Segmentation",
+      "title_formal": "Efficient Image Segmentation Framework with the aid of Adaptive Region-based Unsupervised Machine Learning Mechanism",
+      "components": ["AKRC", "LBP", "LWP", "RGB intensity"],
+      "optimization": "EGOA"
+    },
+    {
+      "title": "Hybrid Deep Learning + ConvLSTM Segmentation",
+      "title_formal": "Hybrid Deep Learning and ConvLSTM-Enhanced Adaptive Clustering Framework for Robust Image Segmentation",
+      "components": ["CNN deep features", "ConvLSTM", "AKRC", "AM-PSO"],
+      "outcome": "98.02% segmentation accuracy"
+    },
+    {
+      "title": "HyperFusionNet",
+      "title_formal": "HyperFusionNet – A Novel Multi-Omics Integration Model for Precision Oncology Leveraging Single-Cell Genomics and Proteomics Data",
+      "domain": "Precision oncology",
+      "focus": "Multi-omics integration"
+    },
+    {
+      "title": "Phoenix Deep Learning Model (PDLM)",
+      "domain": "Wearable gestation monitoring",
+      "goal": "Embedded controller-based gestation management",
+      "outcome": "98.02% accuracy"
+    },
+    {
+      "title": "Retinal Blood Vessel Segmentation",
+      "title_formal": "Blood Vessel Segmentation in Fundus Images Using a Hybrid Approach Combining Modified LadderNet and DenseNet Architectures",
+      "datasets": ["CHASEDB1", "STARE"]
+    }
+  ]
+}

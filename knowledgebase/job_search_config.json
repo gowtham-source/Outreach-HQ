@@ -1,0 +1,117 @@
+{
+  "target_roles": [
+    {
+      "title": "AI Engineer",
+      "keywords": ["AI Engineer", "Artificial Intelligence Engineer", "Senior AI Engineer"],
+      "priority": 1
+    },
+    {
+      "title": "Applied AI",
+      "keywords": ["Applied AI Engineer", "Applied AI Researcher", "Applied Scientist"],
+      "priority": 1
+    },
+    {
+      "title": "ML Engineer",
+      "keywords": ["ML Engineer", "Machine Learning Engineer", "Senior ML Engineer"],
+      "priority": 1
+    },
+    {
+      "title": "LLM Engineer",
+      "keywords": ["LLM Engineer", "Large Language Model Engineer", "LLM Research Engineer"],
+      "priority": 1
+    },
+    {
+      "title": "GenAI Engineer",
+      "keywords": ["GenAI Engineer", "Generative AI Engineer", "GenAI Developer", "Generative AI Developer"],
+      "priority": 1
+    }
+  ],
+  "target_locations": [
+    {
+      "country": "Austria",
+      "priority": 1,
+      "notes": "Good pay, EU work-life balance"
+    },
+    {
+      "country": "Germany",
+      "priority": 1,
+      "notes": "Strong AI ecosystem, good pay"
+    },
+    {
+      "country": "UK",
+      "priority": 1,
+      "notes": "English-speaking, strong AI market"
+    },
+    {
+      "country": "UAE",
+      "priority": 1,
+      "notes": "Tax-free, growing AI sector"
+    },
+    {
+      "country": "Singapore",
+      "priority": 1,
+      "notes": "Tech hub, good pay"
+    },
+    {
+      "country": "Malaysia",
+      "priority": 2,
+      "notes": "Growing tech scene"
+    },
+    {
+      "country": "Netherlands",
+      "priority": 2,
+      "notes": "Good pay, English-friendly"
+    },
+    {
+      "country": "Switzerland",
+      "priority": 2,
+      "notes": "Highest pay in Europe"
+    },
+    {
+      "country": "Sweden",
+      "priority": 2,
+      "notes": "Strong tech, good work-life balance"
+    },
+    {
+      "country": "Ireland",
+      "priority": 2,
+      "notes": "English-speaking, strong AI/tech sector"
+    },
+    {
+      "country": "Japan",
+      "priority": 2,
+      "notes": "Growing AI sector, cultural interest"
+    },
+    {
+      "country": "US",
+      "priority": 3,
+      "notes": "Least priority due to visa complexity"
+    }
+  ],
+  "search_keywords": [
+    "AI Engineer",
+    "Machine Learning Engineer",
+    "Applied AI",
+    "LLM Engineer",
+    "Generative AI Engineer",
+    "Deep Learning Engineer",
+    "NLP Engineer",
+    "AI Research Engineer",
+    "GenAI Developer",
+    "AI Backend Engineer"
+  ],
+  "people_search_titles": [
+    "founder",
+    "co-founder",
+    "CTO",
+    "VP Engineering",
+    "VP of Engineering",
+    "Head of HR",
+    "HR Director",
+    "Talent Acquisition",
+    "Recruiter",
+    "Technical Recruiter",
+    "AI Recruiter",
+    "Hiring Manager"
+  ]
+}

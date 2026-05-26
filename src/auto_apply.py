@@ -22,7 +22,7 @@ from datetime import datetime
 import asyncio
 
 from . import db
-from .web_application_agent import apply_to_job_url
+from .web_application_agent import apply_to_job_url, DEFAULT_PRIMARY_MODEL
 from .resume_agent import generate_resume_for_job
 
 logger = logging.getLogger(__name__)
@@ -112,22 +112,144 @@ def get_jobs_to_apply(
 
 
 def mark_job_applied(job_id: int, application_result: Dict, resume_id: Optional[int] = None):
-    """Mark a job as applied in the database with application metadata."""
+    """Mark a job as applied / needs_manual in the database.
+
+    Routes by application_result['status']:
+      submitted     → status='applied', applied_at=NOW(), needs_manual_apply=FALSE
+      review_ready  → status='applied' (form filled, awaiting user submit)
+      needs_manual  → status='needs_manual', needs_manual_apply=TRUE
+      failed        → status='apply_failed'
+    """
+    status = (application_result.get('status') or '').lower()
+    needs_manual = bool(application_result.get('needs_manual'))
+
+    if status == 'submitted':
+        new_status, applied = 'applied', True
+    elif status == 'review_ready':
+        new_status, applied = 'applied', True
+    elif status == 'needs_manual' or needs_manual:
+        new_status, applied = 'needs_manual', False
+    else:
+        new_status, applied = 'apply_failed', False
+
+    note_lines = [
+        f"\n[{datetime.now().isoformat()}] status={status} success={application_result.get('success', False)}",
+        f"  resume_id={resume_id} model={application_result.get('llm_model', '')}",
+    ]
+    if application_result.get('failure_stage'):
+        note_lines.append(f"  failure_stage={application_result['failure_stage']}")
+    if application_result.get('unseen_data_type'):
+        note_lines.append(f"  unseen_data={application_result['unseen_data_type']}")
+    if application_result.get('failure_reason'):
+        note_lines.append(f"  reason={application_result['failure_reason']}")
+    note_text = "".join(line + "\n" for line in note_lines)
+
     conn = db.get_connection()
-    
     try:
         with conn.cursor() as cur:
-            cur.execute("""
-                UPDATE jb_scraped_jobs 
-                SET status = 'applied',
-                    applied_at = NOW(),
-                    notes = COALESCE(notes, '') || %s
+            cur.execute(
+                """
+                UPDATE jb_scraped_jobs
+                SET status              = %s,
+                    applied_at          = CASE WHEN %s THEN NOW() ELSE applied_at END,
+                    needs_manual_apply  = %s,
+                    notes               = COALESCE(notes, '') || %s
                 WHERE id = %s
-            """, (f"\nApplied: {datetime.now().isoformat()} | Resume: {resume_id} | Result: {application_result.get('success', False)}", job_id))
+                """,
+                (new_status, applied, needs_manual, note_text, job_id),
+            )
         conn.commit()
-        logger.info(f"Marked job {job_id} as applied")
+        logger.info(f"Marked job {job_id} as {new_status} (needs_manual={needs_manual})")
     except Exception as e:
-        logger.error(f"Error marking job {job_id} as applied: {e}")
+        logger.error(f"Error marking job {job_id}: {e}")
+    finally:
+        conn.close()
+
+
+def log_application_attempt(
+    job: Dict,
+    application_result: Dict,
+    resume_id: Optional[int] = None,
+) -> Optional[int]:
+    """Insert a row into jb_application_attempts with full failure forensics.
+
+    Returns the new attempt id, or None on insert failure.
+    """
+    conn = db.get_connection()
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO jb_application_attempts (
+                        job_id, linkedin_job_id, job_title, company_name, job_url,
+                        resume_id, resume_path,
+                        status, success,
+                        failure_stage, failure_reason, failed_field,
+                        unseen_data_type, was_required, needs_manual,
+                        steps_taken, max_steps,
+                        completed_at, duration_seconds,
+                        llm_provider, llm_model, auto_submit,
+                        salary_offered,
+                        final_result, agent_history, errors, last_url,
+                        screenshot_dir, screenshots_taken,
+                        solver_used, solver_invocations, solver_model
+                    ) VALUES (
+                        %s, %s, %s, %s, %s,
+                        %s, %s,
+                        %s, %s,
+                        %s, %s, %s,
+                        %s, %s, %s,
+                        %s, %s,
+                        NOW(), %s,
+                        %s, %s, %s,
+                        %s,
+                        %s, %s, %s, %s,
+                        %s, %s,
+                        %s, %s, %s
+                    )
+                    RETURNING id
+                    """,
+                    (
+                        job.get('id'),
+                        job.get('linkedin_job_id'),
+                        job.get('title'),
+                        job.get('company'),
+                        application_result.get('job_url') or job.get('job_url') or job.get('apply_url'),
+                        resume_id,
+                        application_result.get('resume_used'),
+                        application_result.get('status', 'failed'),
+                        bool(application_result.get('success')),
+                        application_result.get('failure_stage'),
+                        application_result.get('failure_reason'),
+                        application_result.get('failed_field'),
+                        application_result.get('unseen_data_type'),
+                        application_result.get('was_required'),
+                        bool(application_result.get('needs_manual')),
+                        application_result.get('steps_taken'),
+                        application_result.get('max_steps'),
+                        application_result.get('duration_seconds'),
+                        application_result.get('llm_provider'),
+                        application_result.get('llm_model'),
+                        application_result.get('auto_submit'),
+                        application_result.get('salary_offered'),
+                        (application_result.get('final_result') or '')[:8000],
+                        json.dumps(application_result.get('agent_history') or []),
+                        json.dumps(application_result.get('errors') or []),
+                        application_result.get('last_url'),
+                        application_result.get('screenshot_dir'),
+                        application_result.get('screenshots_taken'),
+                        bool(application_result.get('solver_used')),
+                        application_result.get('solver_invocations'),
+                        application_result.get('solver_model'),
+                    ),
+                )
+                attempt_id = cur.fetchone()[0]
+                logger.info(f"Logged application attempt #{attempt_id} for job {job.get('id')}")
+                return attempt_id
+    except Exception as e:
+        logger.error(f"Failed to log application attempt: {e}", exc_info=True)
+        return None
     finally:
         conn.close()
 
@@ -204,9 +326,10 @@ def apply_to_job(
         result['dry_run'] = True
         return result
 
-    # Step 2: Launch browser-use agent
+    # Step 2: Launch the custom Gemini browser agent
+    application_result: Dict[str, Any] = {}
     try:
-        logger.info("Launching browser-use agent (Gemini 2.5 Flash Lite)...")
+        logger.info("Launching custom browser agent (Gemini 2.5 Flash Lite)...")
         application_result = asyncio.run(apply_to_job_url(
             job_url=apply_url,
             job_title=job['title'],
@@ -221,24 +344,77 @@ def apply_to_job(
             headless=headless,
         ))
 
-        result['success'] = application_result.get('success', False)
-        result['application_submitted'] = auto_submit and result['success']
-        result['final_result'] = application_result.get('final_result', '')
-        result['salary_offered'] = application_result.get('salary_offered')
+        # Forward the structured fields to the per-job result
+        result['success']               = bool(application_result.get('success'))
+        result['status']                = application_result.get('status', 'failed')
+        result['outcome_tag']           = application_result.get('outcome_tag', '')
+        result['needs_manual']          = bool(application_result.get('needs_manual'))
+        result['failure_stage']         = application_result.get('failure_stage')
+        result['unseen_data_type']      = application_result.get('unseen_data_type')
+        result['failure_reason']        = application_result.get('failure_reason')
+        result['steps_taken']           = application_result.get('steps_taken')
+        result['duration_seconds']      = application_result.get('duration_seconds')
+        result['last_url']              = application_result.get('last_url')
+        result['llm_model']             = application_result.get('llm_model')
+        result['final_result']          = application_result.get('final_result', '')
+        result['salary_offered']        = application_result.get('salary_offered')
+        result['application_submitted'] = (
+            auto_submit and result['status'] == 'submitted'
+        )
         if application_result.get('errors'):
             result['errors'].extend(application_result['errors'])
 
-        if result['success']:
-            mark_job_applied(job['id'], result, result.get('resume_id'))
+        # Mark the source job appropriately (applied vs needs_manual vs failed)
+        mark_job_applied(job['id'], application_result, result.get('resume_id'))
 
-        logger.info("Application result: %s",
-                    "✅ Success" if result['success'] else "❌ Failed")
-        if result['application_submitted']:
+        # Outcome logging
+        if result['status'] == 'submitted':
             logger.info("🎉 Application submitted!")
+        elif result['status'] == 'review_ready':
+            logger.info("✏️  Form filled — review page reached. User must verify and submit.")
+        elif result['status'] == 'needs_manual':
+            logger.warning(
+                "🛑 NEEDS MANUAL — unseen_data=%s stage=%s reason=%s",
+                result.get('unseen_data_type'),
+                result.get('failure_stage'),
+                result.get('failure_reason'),
+            )
+        else:
+            logger.error(
+                "❌ Apply failed — stage=%s reason=%s",
+                result.get('failure_stage'),
+                result.get('failure_reason'),
+            )
 
     except Exception as e:
         logger.error(f"Application error: {e}", exc_info=True)
         result['errors'].append(str(e))
+        result['status'] = 'failed'
+        result['failure_stage'] = 'unhandled'
+        result['failure_reason'] = str(e)
+        application_result = application_result or {
+            'status': 'failed',
+            'success': False,
+            'needs_manual': False,
+            'failure_stage': 'unhandled',
+            'failure_reason': str(e),
+            'errors': [str(e)],
+            'llm_provider': 'google',
+            'llm_model': DEFAULT_PRIMARY_MODEL,
+            'auto_submit': auto_submit,
+            'resume_used': resume_path,
+            'job_url': apply_url,
+        }
+
+    # Always log an attempt row — successes, failures, and stops all get analytics
+    try:
+        attempt_id = log_application_attempt(
+            job, application_result, resume_id=result.get('resume_id'),
+        )
+        if attempt_id:
+            result['attempt_id'] = attempt_id
+    except Exception as e:
+        logger.error(f"Failed to log attempt (non-fatal): {e}")
 
     return result
 
@@ -285,18 +461,71 @@ def batch_apply(
             time.sleep(delay_between)
     
     # Print summary
-    successful = sum(1 for r in results if r['success'])
-    submitted = sum(1 for r in results if r['application_submitted'])
-    
+    submitted    = sum(1 for r in results if r.get('status') == 'submitted')
+    review_ready = sum(1 for r in results if r.get('status') == 'review_ready')
+    needs_manual = sum(1 for r in results if r.get('status') == 'needs_manual')
+    failed       = sum(1 for r in results if r.get('status') == 'failed')
+
     logger.info(f"\n{'='*60}")
     logger.info("BATCH APPLY SUMMARY")
     logger.info(f"{'='*60}")
-    logger.info(f"Total jobs: {len(jobs)}")
-    logger.info(f"Successful: {successful}")
-    logger.info(f"Submitted: {submitted}")
-    logger.info(f"Failed: {len(jobs) - successful}")
-    
+    logger.info(f"Total jobs:     {len(jobs)}")
+    logger.info(f"Submitted:      {submitted}")
+    logger.info(f"Review-ready:   {review_ready}")
+    logger.info(f"Needs manual:   {needs_manual}")
+    logger.info(f"Failed:         {failed}")
+
+    if needs_manual:
+        logger.info("\n🛑 Jobs needing manual apply:")
+        for r in results:
+            if r.get('status') == 'needs_manual':
+                logger.info(
+                    f"   - #{r.get('job_id')} {r.get('title')} @ {r.get('company')}: "
+                    f"{r.get('unseen_data_type')} ({r.get('failure_reason')})"
+                )
+
     return results
+
+
+def list_needs_manual(limit: int = 50) -> List[Dict]:
+    """Print jobs flagged as needs_manual for human follow-up."""
+    conn = db.get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT j.id, j.title, j.company_name, j.job_url,
+                       a.unseen_data_type, a.failure_stage, a.failure_reason,
+                       a.last_url, a.started_at
+                FROM jb_scraped_jobs j
+                JOIN LATERAL (
+                    SELECT * FROM jb_application_attempts
+                    WHERE job_id = j.id
+                    ORDER BY started_at DESC LIMIT 1
+                ) a ON TRUE
+                WHERE j.needs_manual_apply = TRUE
+                ORDER BY a.started_at DESC
+                LIMIT %s
+                """,
+                (limit,),
+            )
+            cols = [d[0] for d in cur.description]
+            rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+    finally:
+        conn.close()
+
+    if not rows:
+        print("No jobs marked needs_manual.")
+        return rows
+
+    print(f"\n{'='*78}\n  {len(rows)} job(s) need manual apply\n{'='*78}")
+    for r in rows:
+        print(f"\n  #{r['id']} {r['title']} @ {r['company_name']}")
+        print(f"    why  : {r['unseen_data_type']} (stage: {r['failure_stage']})")
+        print(f"    note : {r['failure_reason']}")
+        print(f"    url  : {r['last_url'] or r['job_url']}")
+        print(f"    when : {r['started_at']}")
+    return rows
 
 
 def main():
@@ -341,16 +570,27 @@ Examples:
                         help="Seconds between applications (default: 30)")
     parser.add_argument("--verbose", "-v", action="store_true",
                         help="Enable verbose logging")
-    
+    parser.add_argument("--list-manual", action="store_true",
+                        help="List jobs flagged as needs_manual and exit")
+
     args = parser.parse_args()
-    
+
     # Setup logging
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,
         format='%(asctime)s | %(levelname)-8s | %(message)s',
         datefmt='%H:%M:%S'
     )
-    
+
+    # Ensure schema is current — picks up migration 008 (jb_application_attempts)
+    logger.info("🔧 Running migrations...")
+    db.run_migrations()
+
+    # List-only mode (no apply)
+    if args.list_manual:
+        list_needs_manual(limit=args.limit)
+        sys.exit(0)
+
     # Validate arguments
     if not any([args.tier, args.job_id, args.company, args.min_score]):
         logger.error("Must specify at least one filter: --tier, --job-id, --company, or --min-score")

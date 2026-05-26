@@ -1,15 +1,26 @@
 """
-Agentic Job Application Automation — Powered by browser-use + Gemini
-=====================================================================
+Agentic Job Application Automation — Powered by a custom Gemini browser agent
+==============================================================================
 
-Uses the official `browser-use` SDK (https://github.com/browser-use/browser-use)
-with Gemini 2.5 Flash Lite for low-cost LLM-driven browser automation.
+Replaces the previous `browser-use` integration with the in-house `src.agents`
+package:
+  - Selenium-Wire driver with CDP-injected stealth JS (browser_automation.StealthDriver)
+  - Hybrid Set-of-Mark observation (annotated screenshot + indexed DOM)
+  - Primary planner: Gemini 2.5 Flash Lite (function calling)
+  - Solver escalation: Gemini 3.1 Flash Lite (when stuck — consecutive
+    failures, loop detection, or malformed planner output)
+  - Screenshot on every step and every error, saved to data/auto_apply/screenshots/
+  - Structured terminate-conditions persisted to jb_application_attempts
 
-Key features:
-- Real Chrome profile reuse (preserves LinkedIn login, cookies, extensions)
-- Resume PDF auto-upload via `available_file_paths`
-- Demographic / visa / salary answers baked into the task prompt
-- Token-optimised: flash_mode + no vision + capped history + lite model
+Public API is unchanged — `auto_apply.py` continues to call
+`apply_to_job_url(...)` with the same kwargs and reads the same result-dict
+keys (success, status, outcome_tag, needs_manual, failure_stage,
+unseen_data_type, failure_reason, steps_taken, duration_seconds, last_url,
+llm_model, llm_provider, agent_history, errors, final_result, ...).
+
+The candidate profile, salary calculator, and task-prompt builder are kept
+in this module so the previous configuration (visa answers, demographics,
+salary calc) continues to drive the new agent.
 
 Usage (programmatic):
     import asyncio
@@ -43,6 +54,15 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 
+# Re-export the model defaults from the agents package so callers can pick
+# them up from a single place. auto_apply.py imports DEFAULT_PRIMARY_MODEL.
+from .agents.planner import DEFAULT_PRIMARY_MODEL          # noqa: E402
+from .agents.solver import DEFAULT_SOLVER_MODEL            # noqa: E402
+
+# Back-compat alias — the older auto_apply.py imported DEFAULT_CLAUDE_MODEL.
+# We keep the symbol so the import doesn't break during the transition.
+DEFAULT_CLAUDE_MODEL = DEFAULT_PRIMARY_MODEL
+
 
 # ──────────────────────────────────────────────────────────────────────────────
 # CANDIDATE PROFILE — answers used to construct the task prompt
@@ -52,7 +72,6 @@ logger = logging.getLogger(__name__)
 class CandidateProfile:
     """Everything the agent needs to fill a generic job application form."""
 
-    # Contact
     full_name: str = "Gowtham M"
     first_name: str = "Gowtham"
     last_name: str = "M"
@@ -65,7 +84,6 @@ class CandidateProfile:
     state: str = "Tamil Nadu"
     country: str = "India"
 
-    # Demographics / EEO (user-specified)
     ethnicity: str = "Asian"
     gender: str = "Male"
     pronouns: str = "He/Him"
@@ -75,14 +93,12 @@ class CandidateProfile:
     )
     lgbtq: str = "Prefer not to say"
 
-    # Work authorization
     requires_visa_sponsorship: bool = True
     authorized_to_work_us: bool = False
     authorized_to_work_eu: bool = False
     authorized_to_work_uk: bool = False
     authorized_to_work_india: bool = True
 
-    # Professional
     current_title: str = "Senior AI Engineer"
     current_company: str = "LiBingo.io (via Hiringday.ai)"
     years_experience: int = 4
@@ -99,7 +115,6 @@ class CandidateProfile:
 
 @dataclass
 class JobContext:
-    """Posting details — used to tailor the application prompt."""
     title: str = ""
     company: str = ""
     location: str = ""
@@ -130,13 +145,11 @@ class JobContext:
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# SALARY CALCULATOR — concise market-rate logic
+# SALARY CALCULATOR
 # ──────────────────────────────────────────────────────────────────────────────
 
 class SalaryCalculator:
-    """Compute average-of-market salary expectation for a JD + candidate."""
-
-    _RATES = {  # USD-equivalent annual base for Senior AI Engineer
+    _RATES = {
         "us":   {"min": 180_000, "med": 250_000, "max": 380_000, "currency": "USD"},
         "uk":   {"min":  75_000, "med": 100_000, "max": 150_000, "currency": "GBP"},
         "eu":   {"min":  80_000, "med": 110_000, "max": 170_000, "currency": "EUR"},
@@ -157,13 +170,14 @@ class SalaryCalculator:
 
     @classmethod
     def compute(cls, job: JobContext, years_exp: int = 4) -> dict[str, Any]:
-        # Pick region
         loc = job.location.lower()
         if job.is_us():
             region = "us"
         elif job.is_eu_uk():
             region = "uk" if any(k in loc for k in ["uk", "london", "manchester", "edinburgh"]) else "eu"
-        elif "india" in loc or any(c in loc for c in ["chennai", "bangalore", "bengaluru", "hyderabad", "mumbai", "pune", "delhi"]):
+        elif "india" in loc or any(c in loc for c in [
+            "chennai", "bangalore", "bengaluru", "hyderabad", "mumbai", "pune", "delhi",
+        ]):
             region = "india"
         elif "remote" in loc:
             region = "remote"
@@ -173,22 +187,17 @@ class SalaryCalculator:
         rates = cls._RATES[region]
         base = rates["med"]
 
-        # Seniority multiplier
         s = (job.seniority or "senior").lower()
         mult = next((v for k, v in cls._SENIORITY_MULT.items() if k in s), 1.0)
 
-        # Skill premium (capped at +30%)
         text = (job.description + " " + " ".join(job.required_skills)).lower()
         premium = min(0.30, sum(v for k, v in cls._SKILL_PREMIUM.items() if k in text))
-
-        # Experience bump (1.5% / year above 2 yrs)
         exp_bump = max(0, years_exp - 2) * 0.015
 
         expected = int(base * mult * (1 + premium) * (1 + exp_bump))
         low = int(expected * 0.90)
         high = int(expected * 1.10)
 
-        # Honour posted range if provided
         if job.salary_min and job.salary_max:
             mid = (job.salary_min + job.salary_max) // 2
             if abs(expected - mid) / max(mid, 1) < 0.35:
@@ -209,10 +218,11 @@ class SalaryCalculator:
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# TASK PROMPT BUILDER — front-loads every answer so the LLM doesn't reason
+# CANDIDATE DATA BLOCK + TASK BRIEF
+# These are passed to the agent's planner as static context.
 # ──────────────────────────────────────────────────────────────────────────────
 
-def _build_work_auth_answer(profile: CandidateProfile, job: JobContext) -> str:
+def _work_auth_answer(profile: CandidateProfile, job: JobContext) -> str:
     if job.is_us():
         return (
             "No, I am NOT currently authorized to work in the United States, "
@@ -224,151 +234,113 @@ def _build_work_auth_answer(profile: CandidateProfile, job: JobContext) -> str:
             "and I WILL require visa sponsorship (Skilled Worker / EU Blue Card)."
         )
     return (
-        "I am authorized to work in India. For roles outside India I will require "
-        "visa sponsorship."
+        "I am authorized to work in India. For roles outside India I will "
+        "require visa sponsorship."
     )
 
 
-def build_application_task(
+def build_candidate_data_block(
+    profile: CandidateProfile,
+    job: JobContext,
+    salary: dict[str, Any],
+    resume_pdf_path: str,
+) -> str:
+    work_auth = _work_auth_answer(profile, job)
+    return f"""CONTACT
+  Full name:    {profile.full_name}
+  First / Last: {profile.first_name} / {profile.last_name}
+  Email:        {profile.email}
+  Phone:        {profile.phone}   (country code: India +91, local: 93453 64668)
+  LinkedIn:     {profile.linkedin}
+  GitHub:       {profile.github}
+  Portfolio:    {profile.portfolio}
+  Location:     {profile.city}, {profile.state}, {profile.country}
+
+PROFESSIONAL
+  Current title:   {profile.current_title} @ {profile.current_company}
+  Years exp:       {profile.years_experience}
+  Education:       {profile.highest_education} in {profile.field_of_study}, {profile.university} ({profile.graduation_year})
+  Notice period:   {profile.notice_period}
+
+DEMOGRAPHICS / EEO (use exactly)
+  Gender:          {profile.gender}
+  Pronouns:        {profile.pronouns}
+  Race/Ethnicity:  {profile.ethnicity} (Indian / South Asian)
+  Veteran:         {profile.veteran_status}
+  Disability:      {profile.disability_status}
+  LGBTQ+:          {profile.lgbtq}
+  Hispanic/Latino: No
+
+WORK AUTHORIZATION
+  {work_auth}
+
+SALARY EXPECTATION
+  Expected base:   {salary['formatted']}
+  Acceptable rng:  {salary['formatted_range']}
+  If asked single: {salary['formatted']}
+  If asked range:  {salary['formatted_range']}
+  If asked hourly: {salary['currency']} {salary['expected']//2080}/hr
+
+RESUME / CV FILE
+  File path: {resume_pdf_path}
+  Use upload_file with this path for ANY "Resume" or "CV" field.
+"""
+
+
+def build_task_brief(
     job_url: str,
     job: JobContext,
-    profile: CandidateProfile,
-    resume_pdf_path: str,
-    salary: dict[str, Any],
     auto_submit: bool,
 ) -> str:
-    """Build a compact, fully-specified task prompt — minimizes LLM reasoning."""
-
-    work_auth = _build_work_auth_answer(profile, job)
     submit_clause = (
-        "After every field is filled correctly, click the final Submit/Apply button to submit."
+        "When every required field is filled correctly on the FINAL page, click "
+        'the Submit/Apply button, then call done(outcome="SUBMITTED", summary=...).'
         if auto_submit
-        else "Fill every field but NEVER click the final Submit / Send / Apply button. STOP before submitting. Leave the form on the last page (review page) so the user can manually verify and submit. This is critical — do NOT submit."
+        else 'Fill every field but DO NOT click the final Submit / Apply button. '
+        'Stop on the review page and call done(outcome="REVIEW_READY", summary=...).'
     )
+    return f"""Apply to a single job posting. Be fast, direct, and grounded — use only
+the candidate data provided in the system context.
 
-    return f"""You are an expert job-application assistant. Open the URL and submit a single application using ONLY the data below. Be fast and direct. Do not invent or guess data — if a required field has no matching answer below, leave a sensible default (e.g. "N/A") and continue. Never re-ask the user.
+JOB
+  Title:    {job.title}
+  Company:  {job.company}
+  Location: {job.location}
+  URL:      {job_url}
 
-URL: {job_url}
+PROCESS RULES
+1. Dismiss cookie banners / privacy modals first.
+2. Upload the resume to any Resume / CV field (even if optional).
+3. Tick "I agree to terms" / privacy-consent checkboxes; leave marketing /
+   newsletter / SMS opt-ins unchecked.
+4. "How did you hear about us" → "LinkedIn" or first option.
+5. REQUIRED short cover-letter (≤300 words) → 2-3 sentences naming the role
+   "{job.title}" and the company "{job.company}". OPTIONAL → leave blank.
+6. Felony / background-check yes/no → "Yes, I consent" unless asking
+   if I have a record (then "No").
+7. Phone country-code dropdown → type "India" or "+91" to filter.
+8. Multi-page forms → click Next / Continue between pages.
+9. {submit_clause}
 
-================ CANDIDATE DATA (USE EXACTLY) ================
-Full name: {profile.full_name}
-First name: {profile.first_name}
-Last name: {profile.last_name}
-Email: {profile.email}
-Phone (full international): {profile.phone}
-Phone country code: India (+91)
-Phone number (local): 93453 64668
-LinkedIn: {profile.linkedin}
-GitHub: {profile.github}
-Portfolio / website: {profile.portfolio}
-Current location: {profile.city}, {profile.state}, {profile.country}
-Current title: {profile.current_title} @ {profile.current_company}
-Years of professional experience: {profile.years_experience}
-Highest education: {profile.highest_education} in {profile.field_of_study}, {profile.university} ({profile.graduation_year})
-Notice period / earliest start date: {profile.notice_period}
-
-================ DEMOGRAPHICS / EEO (USE EXACTLY) ================
-Gender: {profile.gender}
-Pronouns: {profile.pronouns}
-Race / ethnicity: {profile.ethnicity} (Indian / South Asian)
-Veteran status: {profile.veteran_status}
-Disability status: {profile.disability_status}
-LGBTQ+: {profile.lgbtq}
-Hispanic / Latino: No
-
-================ WORK AUTHORIZATION ================
-{work_auth}
-
-================ SALARY EXPECTATION ================
-Expected base salary (annual): {salary['formatted']}
-Acceptable range: {salary['formatted_range']}
-If asked for a single number, use {salary['formatted']}. If asked for a range, use {salary['formatted_range']}. If asked for hourly, use {salary['currency']} {salary['expected']//2080}/hr.
-
-================ RESUME / CV ================
-The file at {resume_pdf_path} is the resume to upload for EVERY resume / CV / file upload field. Use the upload_file tool with that exact path.
-
-================ FORM-FILLING RULES ================
-1. Dismiss cookie banners / privacy popups first.
-2. If a "Sign in" / "Apply with LinkedIn" option exists and the browser is already logged in, prefer using it.
-3. Upload the resume to any "Resume", "CV", "Upload resume" or similar field — even if optional.
-4. For checkboxes like "I agree to terms", "I consent to privacy policy" → CHECK them.
-5. For marketing / newsletter / SMS opt-in checkboxes → LEAVE UNCHECKED.
-6. For "How did you hear about us" → choose "LinkedIn" or first option.
-7. For free-text "Why this company" / cover-letter fields that are REQUIRED, write 2–3 short sentences referencing the role title "{job.title}" and company "{job.company}". For OPTIONAL ones, leave blank.
-8. For any yes/no question about felonies, drug tests, background checks → answer "Yes" (willing to consent) unless it asks if I have a record, then "No".
-9. For phone number fields with a country-code dropdown: if clicking it opens a list or search, TYPE "India" or "+91" in the search/filter box instead of scrolling. If no search box, scroll to find India.
-10. If a multi-page form, click Next / Continue to advance after each page.
-11. {submit_clause}
-12. When done, return a short summary: which fields you filled, which you skipped, and the final state (submitted / ready-for-review).
+OPTIONAL vs REQUIRED
+- OPTIONAL field with no candidate data → SKIP silently, continue.
+- REQUIRED field with no candidate data → done(outcome="NEEDS_MANUAL",
+  unseen_data_type=<type>, failure_stage=<stage>, summary=<reason>).
+  NEVER invent data. NEVER abandon mid-form without calling done().
 """
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# AGENT RUNNER
+# PUBLIC ENTRY POINT — same signature as the old browser-use version
 # ──────────────────────────────────────────────────────────────────────────────
 
-LIVE_CHROME_USER_DATA = os.getenv(
-    "CHROME_PROFILE_PATH",
-    r"C:\Users\gowth\AppData\Local\Google\Chrome\User Data",
-)
-LIVE_CHROME_PROFILE = os.getenv("CHROME_PROFILE_DIR", "Default")
-
-# Dedicated browser-use profile directory — survives across runs and is NEVER
-# shared with a running Chrome instance, so browser-use copy never hits
-# Windows file locks. The user logs in once and cookies persist here.
-DEDICATED_PROFILE_DIR = Path(__file__).resolve().parent.parent / "browser_automation" / "chrome_profile"
-
-DEFAULT_GEMINI_MODEL = os.getenv("BROWSER_USE_MODEL", "gemini-2.5-flash")
-
-
-def _ensure_google_api_key() -> None:
-    """browser-use's ChatGoogle reads GOOGLE_API_KEY; map from GEMINI_API_KEY."""
-    if not os.getenv("GOOGLE_API_KEY") and os.getenv("GEMINI_API_KEY"):
-        os.environ["GOOGLE_API_KEY"] = os.environ["GEMINI_API_KEY"]
-
-
-def _build_browser(use_real_profile: bool, headless: bool):
-    """Return a configured browser-use Browser.
-
-    By default uses a dedicated persistent user-data dir under
-    browser_automation/chrome_profile/ to avoid Windows file-lock errors
-    when the user's main Chrome is open. Set CHROME_USE_LIVE_PROFILE=1 to
-    attempt the live Chrome profile (only works when Chrome is fully closed).
-    """
-    from browser_use import Browser
-
-    use_live = os.getenv("CHROME_USE_LIVE_PROFILE", "0") == "1"
-
-    if use_real_profile and use_live and Path(LIVE_CHROME_USER_DATA).exists():
-        logger.info(
-            "Using LIVE Chrome profile: %s (profile_directory=%s) \u2014 Chrome must be fully closed",
-            LIVE_CHROME_USER_DATA, LIVE_CHROME_PROFILE,
-        )
-        try:
-            return Browser(
-                user_data_dir=LIVE_CHROME_USER_DATA,
-                profile_directory=LIVE_CHROME_PROFILE,
-                headless=headless,
-            )
-        except Exception as e:
-            logger.warning(
-                "Live Chrome profile copy failed (%s) \u2014 falling back to dedicated profile.", e,
-            )
-
-    if use_real_profile:
-        DEDICATED_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
-        logger.info(
-            "Using dedicated persistent Chrome profile: %s "
-            "(log in once on first run; cookies persist across runs)",
-            DEDICATED_PROFILE_DIR,
-        )
-        return Browser(
-            user_data_dir=str(DEDICATED_PROFILE_DIR),
-            headless=headless,
-        )
-
-    logger.info("Using clean ephemeral Chrome profile (no profile reuse)")
-    return Browser(headless=headless)
+def _ensure_gemini_api_key() -> Optional[str]:
+    """Return the Gemini API key from env, mapping GOOGLE_API_KEY if needed."""
+    for var in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        v = os.getenv(var)
+        if v:
+            return v
+    return None
 
 
 async def apply_to_job_url(
@@ -385,20 +357,37 @@ async def apply_to_job_url(
     required_skills: Optional[list[str]] = None,
     resume_pdf_path: str = "",
     auto_submit: bool = False,
-    use_real_profile: bool = True,
+    use_real_profile: bool = True,  # retained for API compat; new agent uses fresh stealth profile
     headless: bool = False,
-    model: str = DEFAULT_GEMINI_MODEL,
-    max_steps: int = 60,
+    model: str = DEFAULT_PRIMARY_MODEL,
+    max_steps: int = 40,
 ) -> dict[str, Any]:
-    """
-    Apply to a single job posting using browser-use + Gemini.
+    """Apply to a single job posting using the custom Gemini browser agent.
 
-    Returns a dict with success, final_result string, and metadata.
+    Returns a result dict shaped for jb_application_attempts logging — see
+    `AgentResult` in src/agents/job_apply_agent.py for the full key set.
     """
-    _ensure_google_api_key()
-
-    # Lazy import so the module loads even if browser-use isn't installed yet
-    from browser_use import Agent, ChatGoogle
+    api_key = _ensure_gemini_api_key()
+    if not api_key:
+        return {
+            "success": False,
+            "status": "failed",
+            "outcome_tag": "PRECHECK",
+            "needs_manual": False,
+            "failure_stage": "unhandled",
+            "failure_reason": "GEMINI_API_KEY / GOOGLE_API_KEY missing in .env",
+            "errors": ["missing_api_key"],
+            "llm_provider": "google",
+            "llm_model": model,
+            "job_url": job_url,
+            "resume_used": resume_pdf_path,
+            "auto_submit": auto_submit,
+            "agent_history": [],
+            "screenshot_dir": "",
+            "screenshots_taken": 0,
+            "solver_used": False,
+            "solver_invocations": 0,
+        }
 
     profile = CandidateProfile()
     job = JobContext(
@@ -409,8 +398,7 @@ async def apply_to_job_url(
     )
     salary = SalaryCalculator.compute(job, profile.years_experience)
 
-    # Resolve resume path → absolute. Do NOT silently fall back to a different
-    # job's resume — that would upload the wrong file.
+    # Resolve resume path → absolute. Fail-fast if missing.
     resume_abs = ""
     if resume_pdf_path:
         p = Path(resume_pdf_path)
@@ -420,93 +408,84 @@ async def apply_to_job_url(
             logger.error("Resume PDF not found: %s — skipping this job", resume_pdf_path)
             return {
                 "success": False,
-                "error": f"resume_pdf_not_found: {resume_pdf_path}",
-                "final_result": "",
+                "status": "failed",
+                "outcome_tag": "PRECHECK",
+                "needs_manual": False,
+                "failure_stage": "unhandled",
+                "failure_reason": f"resume_pdf_not_found: {resume_pdf_path}",
                 "errors": ["resume_pdf_not_found"],
+                "llm_provider": "google",
+                "llm_model": model,
+                "job_url": job_url,
+                "resume_used": resume_pdf_path,
+                "auto_submit": auto_submit,
+                "agent_history": [],
+                "screenshot_dir": "",
+                "screenshots_taken": 0,
+                "solver_used": False,
+                "solver_invocations": 0,
             }
 
-    task = build_application_task(
-        job_url=job_url, job=job, profile=profile,
-        resume_pdf_path=resume_abs, salary=salary, auto_submit=auto_submit,
+    candidate_block = build_candidate_data_block(profile, job, salary, resume_abs)
+    task_brief = build_task_brief(job_url, job, auto_submit=auto_submit)
+
+    # Determine location code for stealth timezone
+    location_code = "IN"
+    if job.is_us():
+        location_code = "US"
+    elif job.is_eu_uk():
+        loc_lower = location.lower()
+        if "uk" in loc_lower or "london" in loc_lower:
+            location_code = "UK"
+        elif "germany" in loc_lower or "berlin" in loc_lower:
+            location_code = "DE"
+        elif "france" in loc_lower or "paris" in loc_lower:
+            location_code = "FR"
+
+    logger.info(
+        "🚀 Running custom job-apply agent — primary=%s solver=%s headless=%s location=%s",
+        model, DEFAULT_SOLVER_MODEL, headless, location_code,
     )
 
-    # Build LLM — gemini-2.5-flash balances cost and output-token headroom
-    llm = ChatGoogle(model=model, temperature=0.0)
+    # The agent itself is synchronous (Selenium-Wire is sync). We keep this
+    # function async to preserve the existing API; run the agent in a
+    # background thread so it doesn't block the event loop.
+    from .agents.job_apply_agent import run_job_application
 
-    # Build browser with real profile reuse for LinkedIn auth
-    browser = _build_browser(use_real_profile, headless)
+    def _run() -> dict[str, Any]:
+        agent_result = run_job_application(
+            api_key=api_key,
+            job_url=job_url,
+            task_brief=task_brief,
+            candidate_data_block=candidate_block,
+            resume_pdf_path=resume_abs,
+            auto_submit=auto_submit,
+            headless=headless,
+            location=location_code,
+            max_steps=max_steps,
+            primary_model=model,
+            solver_model=DEFAULT_SOLVER_MODEL,
+        )
+        d = agent_result.to_dict()
+        # Add fields auto_apply.log_application_attempt looks for
+        d["salary_offered"] = salary["formatted"]
+        d["resume_used"] = resume_abs
+        d["job_url"] = job_url
+        d["auto_submit"] = auto_submit
+        d.setdefault("llm_provider", "google")
+        return d
 
-    # Sensitive data — keep them out of the LLM context, browser substitutes them
-    sensitive = {
-        "candidate_email": profile.email,
-        "candidate_phone": profile.phone,
-    }
+    result = await asyncio.to_thread(_run)
 
-    # Build agent with token-optimised settings
-    agent = Agent(
-        task=task,
-        llm=llm,
-        browser=browser,
-        available_file_paths=[resume_abs] if resume_abs else [],
-        sensitive_data=sensitive,
-        use_vision=False,            # no screenshots → much cheaper
-        flash_mode=True,             # skip thinking/eval — major token savings
-        max_actions_per_step=4,      # keep JSON response short to avoid MAX_TOKENS cutoff
-        max_history_items=10,        # cap context window (browser-use requires > 5)
-        max_failures=3,
-        calculate_cost=True,
+    logger.info(
+        "✅ agent finished — status=%s tag=%s steps=%s solver_used=%s%s",
+        result.get("status"),
+        result.get("outcome_tag"),
+        result.get("steps_taken"),
+        result.get("solver_used"),
+        (f" needs_manual({result.get('unseen_data_type')})"
+         if result.get("needs_manual") else ""),
     )
-
-    logger.info("🚀 Running browser-use agent (model=%s, vision=off, flash=on)", model)
-
-    result: dict[str, Any] = {
-        "success": False,
-        "job_url": job_url,
-        "resume_used": resume_abs,
-        "salary_offered": salary["formatted"],
-        "final_result": "",
-        "errors": [],
-    }
-
-    try:
-        history = await agent.run(max_steps=max_steps)
-        # browser-use returns AgentHistoryList; extract final result
-        final = ""
-        try:
-            final = history.final_result() or ""
-        except Exception:
-            final = str(history)
-        result["final_result"] = final
-        # Check if the agent's done action reported success
-        is_success = False
-        try:
-            last = history.history[-1]
-            done_action = getattr(last, 'result', None)
-            if done_action and hasattr(done_action, 'is_done') and done_action.is_done:
-                is_success = getattr(done_action, 'success', False)
-        except Exception:
-            pass
-        # Fallback: check the final_result text for positive signals
-        if not is_success and final:
-            fl = final.lower()
-            _fail_phrases = ["not fully completed", "not completed", "not complete",
-                            "failed", "incomplete", "could not proceed",
-                            "unable to", "was not", "couldn't", "cannot"]
-            if any(s in fl for s in _fail_phrases):
-                is_success = False
-            else:
-                is_success = any(s in fl for s in ["submitted", "review page", "ready for review", "successfully"])
-        result["success"] = is_success
-        logger.info("✅ Agent finished (success=%s)", is_success)
-    except Exception as e:
-        logger.exception("Agent run failed")
-        result["errors"].append(str(e))
-    finally:
-        try:
-            await browser.close()
-        except Exception:
-            pass
-
     return result
 
 
@@ -517,7 +496,9 @@ async def apply_to_job_url(
 def _main() -> None:
     import argparse
 
-    parser = argparse.ArgumentParser(description="Apply to a job using browser-use + Gemini")
+    parser = argparse.ArgumentParser(
+        description="Apply to a job using the custom Gemini browser agent",
+    )
     parser.add_argument("--url", "-u", required=True, help="Job application URL")
     parser.add_argument("--resume", "-r", help="Absolute path to resume PDF")
     parser.add_argument("--title", default="", help="Job title")
@@ -528,11 +509,9 @@ def _main() -> None:
     parser.add_argument("--auto-submit", action="store_true",
                         help="Submit final application (use with caution)")
     parser.add_argument("--headless", action="store_true")
-    parser.add_argument("--no-profile", action="store_true",
-                        help="Do NOT reuse real Chrome profile")
-    parser.add_argument("--model", default=DEFAULT_GEMINI_MODEL,
-                        help="Gemini model id (default: gemini-2.5-flash)")
-    parser.add_argument("--max-steps", type=int, default=60)
+    parser.add_argument("--model", default=DEFAULT_PRIMARY_MODEL,
+                        help=f"Primary Gemini model id (default: {DEFAULT_PRIMARY_MODEL})")
+    parser.add_argument("--max-steps", type=int, default=40)
     parser.add_argument("--verbose", "-v", action="store_true")
     args = parser.parse_args()
 
@@ -551,21 +530,34 @@ def _main() -> None:
         seniority=args.seniority,
         resume_pdf_path=args.resume or "",
         auto_submit=args.auto_submit,
-        use_real_profile=not args.no_profile,
         headless=args.headless,
         model=args.model,
         max_steps=args.max_steps,
     ))
 
-    print("\n" + "=" * 60)
+    print("\n" + "=" * 64)
     print("APPLICATION RESULT")
-    print("=" * 60)
-    print(f"Success      : {result['success']}")
-    print(f"Resume used  : {result['resume_used']}")
-    print(f"Salary asked : {result['salary_offered']}")
-    if result["errors"]:
-        print(f"Errors       : {result['errors']}")
-    print(f"\nFinal result :\n{result['final_result']}")
+    print("=" * 64)
+    print(f"Status         : {result['status']} ({result.get('outcome_tag', '')})")
+    print(f"Success        : {result['success']}")
+    print(f"Needs manual   : {result.get('needs_manual')}")
+    if result.get("failure_stage"):
+        print(f"Failure stage  : {result['failure_stage']}")
+    if result.get("unseen_data_type"):
+        print(f"Unseen data    : {result['unseen_data_type']}")
+    if result.get("failure_reason"):
+        print(f"Failure reason : {result['failure_reason']}")
+    print(f"Steps taken    : {result.get('steps_taken')} / {result.get('max_steps')}")
+    print(f"Duration       : {result.get('duration_seconds')}s")
+    print(f"Last URL       : {result.get('last_url')}")
+    print(f"Screenshots    : {result.get('screenshots_taken')} → {result.get('screenshot_dir')}")
+    print(f"Solver used    : {result.get('solver_used')} ({result.get('solver_invocations')} invocations)")
+    print(f"Resume used    : {result.get('resume_used')}")
+    print(f"Salary asked   : {result.get('salary_offered')}")
+    print(f"Model          : {result.get('llm_provider')} / {result.get('llm_model')}")
+    if result.get("errors"):
+        print(f"Errors         : {result['errors']}")
+    print(f"\nFinal result   :\n{result.get('final_result', '')}")
 
 
 if __name__ == "__main__":

@@ -11,9 +11,11 @@ dependencies = [
     "python-dateutil>=2.9.0.post0",
     "python-dotenv>=1.2.2",
     "selenium>=4.25.0",
-    "selenium-wire>=5.1.0",
-    "browser-use>=0.7.0",
     "google-api-python-client>=2.140.0",
     "google-auth-oauthlib>=1.2.1",
     "google-auth-httplib2>=0.2.0",
+    "pillow>=10.0.0",
+    "setuptools<81",
+    "packaging>=26.2",
+    "blinker<1.8",
 ]

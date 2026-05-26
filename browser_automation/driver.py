@@ -1,11 +1,10 @@
 """
-Stealth Chrome Driver with Selenium-Wire Support
+Stealth Chrome Driver
 
 This module provides a Chrome WebDriver with:
-- Selenium-wire for proxy authentication (future implementation)
 - Advanced JavaScript stealth injection for PerimeterX/bot detection evasion
 - Windows browser fingerprint spoofing (Chrome 144)
-- Request header management
+- CDP-based request header management
 """
 
 import os
@@ -16,14 +15,9 @@ import logging
 import tempfile
 from typing import Optional, Dict, Any
 
-# Suppress selenium-wire verbose logging BEFORE importing
-logging.getLogger('seleniumwire').setLevel(logging.WARNING)
-logging.getLogger('seleniumwire.handler').setLevel(logging.WARNING)
-logging.getLogger('seleniumwire.server').setLevel(logging.WARNING)
-logging.getLogger('hpack').setLevel(logging.WARNING)
 logging.getLogger('urllib3').setLevel(logging.WARNING)
 
-from seleniumwire import webdriver as wire_webdriver
+from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.common.by import By
@@ -73,44 +67,30 @@ class StealthDriver:
         self.headless = headless
         self.location = location
         self.proxy_config = proxy_config
-        self.driver: Optional[wire_webdriver.Chrome] = None
+        self.driver: Optional[webdriver.Chrome] = None
         self.profile_dir: Optional[str] = None
         
         # Generate unique session ID
         self.session_id = str(uuid.uuid4())[:8]
         self.timestamp = int(time.time())
         
-    def _create_request_interceptor(self):
+    def _get_extra_headers(self) -> Dict[str, str]:
         """
-        Create request interceptor for realistic Chrome 144 browser headers.
+        Headers injected via CDP Network.setExtraHTTPHeaders for Chrome 144 fingerprint.
         """
-        def interceptor(request):
-            # Standard Accept headers
-            request.headers['Accept'] = 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7'
-            request.headers['Accept-Language'] = 'en-US,en;q=0.9'
-            request.headers['Accept-Encoding'] = 'gzip, deflate, br, zstd'
-            request.headers['Cache-Control'] = 'max-age=0'
-            
-            # Chrome 144 Client Hints (Sec-Ch-Ua headers)
-            request.headers['Sec-Ch-Ua'] = '"Not(A:Brand";v="8", "Chromium";v="144", "Google Chrome";v="144"'
-            request.headers['Sec-Ch-Ua-Mobile'] = '?0'
-            request.headers['Sec-Ch-Ua-Platform'] = '"Windows"'
-            
-            # Fetch Metadata headers
-            request.headers['Sec-Fetch-Dest'] = 'document'
-            request.headers['Sec-Fetch-Mode'] = 'navigate'
-            request.headers['Sec-Fetch-Site'] = 'same-origin'
-            request.headers['Sec-Fetch-User'] = '?1'
-            
-            # Other standard headers
-            request.headers['Upgrade-Insecure-Requests'] = '1'
-            request.headers['Priority'] = 'u=0, i'
-            
-            # Remove automation indicators
-            if 'X-Requested-With' in request.headers:
-                del request.headers['X-Requested-With']
-        
-        return interceptor
+        return {
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7',
+            'Accept-Language': 'en-US,en;q=0.9',
+            'Cache-Control': 'max-age=0',
+            'Sec-Ch-Ua': '"Not(A:Brand";v="8", "Chromium";v="144", "Google Chrome";v="144"',
+            'Sec-Ch-Ua-Mobile': '?0',
+            'Sec-Ch-Ua-Platform': '"Windows"',
+            'Sec-Fetch-Dest': 'document',
+            'Sec-Fetch-Mode': 'navigate',
+            'Sec-Fetch-Site': 'same-origin',
+            'Sec-Fetch-User': '?1',
+            'Upgrade-Insecure-Requests': '1',
+        }
     
     def _get_chrome_options(self) -> Options:
         """
@@ -168,35 +148,17 @@ class StealthDriver:
         
         return chrome_options
     
-    def _get_seleniumwire_options(self) -> Dict[str, Any]:
+    def _apply_proxy_arg(self, chrome_options: Options) -> None:
         """
-        Configure selenium-wire options with proxy support.
-        
-        Uses session ID in proxy username for IP persistence (same session = same IP).
+        Apply proxy via Chrome CLI arg if proxy_config is provided.
+        Note: authenticated proxies require a Chrome extension; for now
+        this supports unauthenticated or pre-authenticated proxies.
         """
-        options = {
-            'verify_ssl': False
-        }
-        
-        # Add proxy config if provided
         if self.proxy_config and self.proxy_config.get('enabled'):
             host = self.proxy_config.get('host', 'brd.superproxy.io')
             port = self.proxy_config.get('port', 33335)
-            username = self.proxy_config.get('username', '')
-            password = self.proxy_config.get('password', '')
-            
-            if username and password:
-                # Add session ID for IP persistence (same session = same IP throughout)
-                username_with_session = f"{username}-session-{self.session_id}"
-                
-                options['proxy'] = {
-                    'http': f'http://{username_with_session}:{password}@{host}:{port}',
-                    'https': f'http://{username_with_session}:{password}@{host}:{port}',
-                    'no_proxy': 'localhost,127.0.0.1'
-                }
-                logger.info(f"Proxy configured: {host}:{port} (session: {self.session_id})")
-        
-        return options
+            chrome_options.add_argument(f'--proxy-server=http://{host}:{port}')
+            logger.info(f"Proxy configured: {host}:{port}")
     
     def start(self) -> bool:
         """
@@ -209,19 +171,19 @@ class StealthDriver:
             logger.info(f"Starting stealth driver (headless={self.headless}, location={self.location})")
             
             chrome_options = self._get_chrome_options()
-            seleniumwire_options = self._get_seleniumwire_options()
+            self._apply_proxy_arg(chrome_options)
             
-            # Create driver
-            self.driver = wire_webdriver.Chrome(
-                options=chrome_options,
-                seleniumwire_options=seleniumwire_options
+            # Create driver (plain selenium)
+            self.driver = webdriver.Chrome(options=chrome_options)
+            
+            logger.info("Chrome driver created successfully")
+            
+            # Inject extra headers via CDP
+            self.driver.execute_cdp_cmd(
+                "Network.setExtraHTTPHeaders",
+                {"headers": self._get_extra_headers()}
             )
-            
-            logger.info("Selenium-wire driver created successfully")
-            
-            # Add request interceptor
-            self.driver.request_interceptor = self._create_request_interceptor()
-            logger.info("Request interceptor configured")
+            logger.info("CDP extra headers configured")
             
             # Get timezone for location
             timezone = self.TIMEZONE_MAP.get(self.location.upper(), 'Asia/Kolkata')
@@ -1923,7 +1885,7 @@ class StealthDriver:
             logger.error(f"Error waiting for verification: {e}")
             return {"success": False, "error": str(e)}
     
-    def get_driver(self) -> Optional[wire_webdriver.Chrome]:
+    def get_driver(self) -> Optional[webdriver.Chrome]:
         """Get the underlying WebDriver instance."""
         return self.driver
     

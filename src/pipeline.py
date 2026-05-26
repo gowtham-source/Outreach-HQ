@@ -112,7 +112,7 @@ def run_pipeline(
     # Test mode: restrict to one location so the smoke test stays cheap+fast
     if mode == "test":
         try:
-            test_loc = next((l for l in config["target_locations"] if l["country"].lower() == "austria"), None) \
+            test_loc = next((l for l in config["target_locations"] if l["country"].lower() == "japan"), None) \
                        or config["target_locations"][0]
             scraper_options["locations"] = [test_loc]
             print(f"   [test] Restricted scrape to single location: {test_loc['country']}\n")

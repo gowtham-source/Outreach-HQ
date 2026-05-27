@@ -53,13 +53,16 @@ def _norm_url(u: str) -> str:
 
 def job_fingerprint(job: dict) -> str:
     """Stable hash for a scraped job. Prefer normalized apply_url, fall back
-    to (company, title)."""
+    to (company, title). Always returns <= 72 chars so VARCHAR(200) is safe."""
     apply_url = _norm_url(job.get("apply_url") or job.get("job_url") or "")
     if apply_url:
-        return f"url::{apply_url}"
+        h = hashlib.sha256(apply_url.encode()).hexdigest()[:48]
+        return f"url::{h}"
     company = _norm(job.get("company_name") or job.get("company") or "")
     title   = _norm_title(job.get("title") or "")
-    return f"ct::{company}::{title}"
+    raw = f"{company}::{title}"
+    h = hashlib.sha256(raw.encode()).hexdigest()[:48]
+    return f"ct::{h}"
 
 
 def recipient_fingerprint(

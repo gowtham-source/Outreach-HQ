@@ -84,6 +84,9 @@ def _find_followup_candidates(cutoff_days: int) -> list[dict]:
                      AND reply_received = FALSE
                      AND followup_count = 0
                      AND outreach_status = 'sent'
+                     AND (reply_classification IS NULL
+                          OR reply_classification NOT IN
+                             ('rejection', 'interview', 'positive', 'auto_reply'))
                      AND sent_at <= NOW() - (%s || ' days')::INTERVAL
                    ORDER BY sent_at ASC""",
                 (str(cutoff_days),),
